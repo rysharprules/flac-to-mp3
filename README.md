@@ -5,7 +5,8 @@ A small Python command-line utility that recursively converts FLAC music files t
 ## Features
 
 - Recursively scans the selected directory and its subdirectories.
-- Names output files using `01 Artist - Title.mp3`, for example `01 Zedd - Addicted to a Memory (feat. Bahari).mp3`.
+- Names output files using `01 Artist - Title.mp3`, for example `01 Zedd ft. Bahari - Addicted to a Memory.mp3`.
+- Moves trailing featured-artist credits such as `(feat. Bahari)` from the Title tag into the Artist tag, leaving the clean song title.
 - Converts FLAC audio to 320 kbps constant-bitrate MP3 using FFmpeg.
 - Preserves these tags:
   - Album artwork (embedded in the MP3)
@@ -16,7 +17,7 @@ A small Python command-line utility that recursively converts FLAC music files t
   - Album
   - Year
   - Genre
-- Normalises feat, feat., featuring, ft and ft. to ft. in the Artist field.
+- Normalises feat, feat., featuring, ft and ft. to ft. in the Artist field, including featured-artist credits found at the end of the Title tag.
 - Keeps Album Artist separate from Artist.
 - Uses embedded FLAC artwork first; if none exists, it looks for an image file in the same album folder. Preferred image names are cover, folder, front, album and artwork.
 - Verifies the generated MP3 before publishing it.
@@ -68,7 +69,7 @@ If there are no FLAC files, nothing is deleted. If any conversion fails, no orig
 
 ## Metadata notes
 
-FLAC Vorbis comments and MP3 ID3 tags use different formats. The utility deliberately writes only the fields listed above rather than copying every source tag. Track numbers such as 1/12 are stored as 01. The Artist field is normalised; Album Artist is not changed. Output filenames are built from the track number, Artist (falling back to Album Artist if Artist is missing), and Title. Characters that Windows does not allow in filenames are replaced with underscores.
+FLAC Vorbis comments and MP3 ID3 tags use different formats. The utility deliberately writes only the fields listed above rather than copying every source tag. Track numbers such as 1/12 are stored as 01. The Artist field is normalised; Album Artist is not changed. Output filenames are built from the track number, Artist (falling back to Album Artist if Artist is missing), and cleaned Title. A trailing feature credit in Title is moved into Artist before both tags and the filename are written. Characters that Windows does not allow in filenames are replaced with underscores.
 
 If a FLAC has multiple Artist values, they are joined using ft. The utility does not look up missing metadata online or invent featured artists.
 
