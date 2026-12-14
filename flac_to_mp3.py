@@ -45,6 +45,32 @@ def year_value(value: str) -> str:
     return match.group(1) if match else ""
 
 
+def artist_and_title(tags) -> tuple[str, str]:
+    """Move a trailing featured-artist credit from Title into Artist."""
+    artist_values = tags.get("artist", [])
+    if isinstance(artist_values, str):
+        artist_values = [artist_values]
+    artist = " ft. ".join(str(value).strip() for value in artist_values if str(value).strip())
+    album_artist = first_tag(tags, "albumartist", "album artist", "album_artist")
+    artist = normalise_artist(artist) or album_artist
+    title = first_tag(tags, "title")
+
+    # Match credits such as "Song (feat. Guest)", "Song [featuring Guest]",
+    # or "Song ft. Guest" at the end of the title.
+    match = re.search(
+        r"\\s*(?:\\(|\\[)?\\s*(?:featuring|feat\\.?|ft\\.?)\\s+(.+?)\\s*(?:\\)|\\])?\\s*$",
+        title,
+        flags=re.IGNORECASE,
+    )
+    if match:
+        featured = match.group(1).strip()
+        title = title[:match.start()].rstrip(" -–—")
+        if featured and featured.casefold() not in artist.casefold():
+            artist = f"{artist} ft. {featured}" if artist else featured
+
+    return normalise_artist(artist), title
+
+
 def find_external_cover(directory: Path) -> Path | None:
     candidates = [
         p for p in directory.iterdir()
@@ -89,13 +115,7 @@ def output_filename(audio: FLAC, source: Path) -> str:
     """Build the filename using the convention: 01 Artist - Title.mp3."""
     tags = audio.tags or {}
     track = track_number(first_tag(tags, "tracknumber", "track_number", "track"))
-    album_artist = first_tag(tags, "albumartist", "album artist", "album_artist")
-    artist_values = tags.get("artist", [])
-    if isinstance(artist_values, str):
-        artist_values = [artist_values]
-    artist = " ft. ".join(str(value).strip() for value in artist_values if str(value).strip())
-    artist = normalise_artist(artist) or album_artist
-    title = first_tag(tags, "title")
+    artist, title = artist_and_title(tags)
 
     parts = []
     if track:
@@ -116,15 +136,10 @@ def write_metadata(destination: Path, audio: FLAC):
     tags = ID3()
     source_tags = audio.tags or {}
 
-    title = first_tag(source_tags, "title")
     album = first_tag(source_tags, "album")
     album_artist = first_tag(source_tags, "albumartist", "album artist", "album_artist")
 
-    artist_values = source_tags.get("artist", [])
-    if isinstance(artist_values, str):
-        artist_values = [artist_values]
-    artist = " ft. ".join(str(value).strip() for value in artist_values if str(value).strip())
-    artist = normalise_artist(artist) or album_artist
+    artist, title = artist_and_title(source_tags)
 
     track = track_number(first_tag(source_tags, "tracknumber", "track_number", "track"))
     year = year_value(first_tag(source_tags, "date", "year", "originaldate", "original_date"))
