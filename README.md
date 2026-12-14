@@ -5,6 +5,7 @@ A small Python command-line utility that recursively converts FLAC music files t
 ## Features
 
 - Recursively scans the selected directory and its subdirectories.
+- Names output files using `01 Artist - Title.mp3`, for example `01 Zedd - Addicted to a Memory (feat. Bahari).mp3`.
 - Converts FLAC audio to 320 kbps constant-bitrate MP3 using FFmpeg.
 - Preserves these tags:
   - Album artwork (embedded in the MP3)
