@@ -67,7 +67,7 @@ If there are no FLAC files, nothing is deleted. If any conversion fails, no orig
 
 ## Metadata notes
 
-FLAC Vorbis comments and MP3 ID3 tags use different formats. The utility deliberately writes only the fields listed above rather than copying every source tag. Track numbers such as 1/12 are stored as 01. The Artist field is normalised; Album Artist is not changed.
+FLAC Vorbis comments and MP3 ID3 tags use different formats. The utility deliberately writes only the fields listed above rather than copying every source tag. Track numbers such as 1/12 are stored as 01. The Artist field is normalised; Album Artist is not changed. Output filenames are built from the track number, Artist (falling back to Album Artist if Artist is missing), and Title. Characters that Windows does not allow in filenames are replaced with underscores.
 
 If a FLAC has multiple Artist values, they are joined using ft. The utility does not look up missing metadata online or invent featured artists.
 
