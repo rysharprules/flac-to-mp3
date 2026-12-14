@@ -81,7 +81,7 @@ def get_cover(audio: FLAC, directory: Path):
 def safe_filename_component(value: str) -> str:
     """Make a metadata value safe for a Windows filename."""
     value = re.sub(r'[<>:"/\\\\|?*\\x00-\\x1f]', "_", value)
-    value = re.sub(r"\\s+", " ", value).strip().rstrip(".")
+    value = re.sub(r"\s+", " ", value).strip().rstrip(".")
     return value or "Unknown"
 
 
