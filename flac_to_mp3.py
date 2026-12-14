@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""Convert a music directory's FLAC files to tagged 320 kbps MP3 files."""
+
+from __future__ import annotations
+
+import argparse
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from mutagen.flac import FLAC
+from mutagen.id3 import APIC, TALB, TCON, TIT2, TPE1, TPE2, TRCK, TDRC, ID3
+from mutagen.mp3 import MP3
+
+AUDIO_BITRATE = "320k"
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
+SIDECAR_EXTENSIONS = {".cue", ".nfo", ".info", ".m3u", ".m3u8"}
+COVER_NAMES = ("cover", "folder", "front", "album", "artwork")
+
+
+def first_tag(tags, *names):
+    for name in names:
+        values = tags.get(name)
+        if values:
+            value = values[0] if isinstance(values, (list, tuple)) else values
+            if str(value).strip():
+                return str(value).strip()
+    return ""
+
+
+def normalise_artist(value: str) -> str:
+    value = re.sub(r"\s*\b(?:featuring|feat\.?|ft\.?)\s*", " ft. ", value, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def track_number(value: str) -> str:
+    match = re.match(r"\s*(\d+)", value or "")
+    return f"{int(match.group(1)):02d}" if match else ""
+
+
+def year_value(value: str) -> str:
+    match = re.search(r"\b(\d{4})\b", value or "")
+    return match.group(1) if match else ""
+
+
+def find_external_cover(directory: Path) -> Path | None:
+    candidates = [
+        p for p in directory.iterdir()
+        if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS
+    ]
+    if not candidates:
+        return None
+
+    def rank(path: Path):
+        stem = path.stem.lower()
+        preferred = next((i for i, name in enumerate(COVER_NAMES) if stem == name), len(COVER_NAMES))
+        return preferred, -path.stat().st_size, path.name.lower()
+
+    return sorted(candidates, key=rank)[0]
+
+
+def get_cover(audio: FLAC, directory: Path):
+    if audio.pictures:
+        picture = audio.pictures[0]
+        return picture.data, picture.mime or "image/jpeg"
+
+    external = find_external_cover(directory)
+    if external:
+        mime_by_ext = {
+            ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+            ".webp": "image/webp", ".gif": "image/gif", ".bmp": "image/bmp",
+            ".tif": "image/tiff", ".tiff": "image/tiff",
+        }
+        return external.read_bytes(), mime_by_ext.get(external.suffix.lower(), "application/octet-stream")
+    return None
+
+
+def write_metadata(destination: Path, audio: FLAC):
+    tags = ID3()
+    source_tags = audio.tags or {}
+
+    title = first_tag(source_tags, "title")
+    album = first_tag(source_tags, "album")
+    album_artist = first_tag(source_tags, "albumartist", "album artist", "album_artist")
+
+    artist_values = source_tags.get("artist", [])
+    if isinstance(artist_values, str):
+        artist_values = [artist_values]
+    artist = " ft. ".join(str(value).strip() for value in artist_values if str(value).strip())
+    artist = normalise_artist(artist) or album_artist
+
+    track = track_number(first_tag(source_tags, "tracknumber", "track_number", "track"))
+    year = year_value(first_tag(source_tags, "date", "year", "originaldate", "original_date"))
+    genre = first_tag(source_tags, "genre")
+
+    if title:
+        tags.add(TIT2(encoding=3, text=title))
+    if album:
+        tags.add(TALB(encoding=3, text=album))
+    if artist:
+        tags.add(TPE1(encoding=3, text=artist))
+    if album_artist:
+        tags.add(TPE2(encoding=3, text=album_artist))
+    if track:
+        tags.add(TRCK(encoding=3, text=track))
+    if year:
+        tags.add(TDRC(encoding=3, text=year))
+    if genre:
+        tags.add(TCON(encoding=3, text=genre))
+
+    cover = get_cover(audio, destination.parent)
+    if cover:
+        data, mime = cover
+        tags.add(APIC(encoding=3, mime=mime, type=3, desc="Cover", data=data))
+
+    tags.save(destination, v2_version=3)
+
+
+def convert_one(source: Path, ffmpeg: str) -> Path:
+    destination = source.with_suffix(".mp3")
+    if destination.exists():
+        raise RuntimeError(f"Output already exists; leaving source untouched: {destination.name}")
+
+    audio = FLAC(source)
+    if audio.info.length <= 0:
+        raise RuntimeError("FLAC has no readable audio duration")
+
+    temporary = destination.with_name(destination.stem + ".converting.mp3")
+    try:
+        command = [
+            ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+            "-i", str(source), "-map", "0:a:0", "-vn",
+            "-c:a", "libmp3lame", "-b:a", AUDIO_BITRATE,
+            "-map_metadata", "-1", str(temporary),
+        ]
+        result = subprocess.run(command, capture_output=True, text=True)
+        if result.returncode != 0:
+            raise RuntimeError(result.stderr.strip() or "FFmpeg conversion failed")
+
+        write_metadata(temporary, audio)
+
+        converted = MP3(temporary, ID3=ID3)
+        if not converted.info or converted.info.length <= 0:
+            raise RuntimeError("Converted MP3 failed audio verification")
+        if not converted.tags:
+            raise RuntimeError("Converted MP3 has no ID3 metadata")
+
+        temporary.replace(destination)
+        return destination
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+
+
+def cleanup_sidecars(root: Path) -> list[Path]:
+    removed = []
+    for path in root.rglob("*"):
+        if path.is_file() and (
+            path.suffix.lower() in SIDECAR_EXTENSIONS
+            or path.suffix.lower() in IMAGE_EXTENSIONS
+        ):
+            path.unlink()
+            removed.append(path)
+    return removed
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Recursively convert FLAC files to 320 kbps MP3, normalise tags, "
+                    "then remove source and sidecar files."
+    )
+    parser.add_argument("directory", type=Path, help="Directory to process recursively")
+    args = parser.parse_args()
+
+    root = args.directory.expanduser().resolve()
+    if not root.is_dir():
+        parser.error(f"Not a directory: {root}")
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        print("Error: FFmpeg was not found. Install FFmpeg and add it to PATH.", file=sys.stderr)
+        return 2
+
+    sources = sorted(p for p in root.rglob("*") if p.is_file() and p.suffix.lower() == ".flac")
+    if not sources:
+        print(f"No FLAC files found under: {root}")
+        print("No files were removed.")
+        return 0
+
+    print(f"Found {len(sources)} FLAC file(s). Encoding at {AUDIO_BITRATE} CBR.")
+    converted = []
+    failures = []
+
+    for index, source in enumerate(sources, start=1):
+        print(f"[{index}/{len(sources)}] {source.relative_to(root)}")
+        try:
+            output = convert_one(source, ffmpeg)
+            converted.append((source, output))
+            print(f"  Created: {output.name}")
+        except Exception as exc:
+            failures.append((source, str(exc)))
+            print(f"  FAILED: {exc}", file=sys.stderr)
+
+    if failures:
+        print("\nOne or more conversions failed. No FLAC, cue, playlist, info, or image files were deleted.")
+        print("Successful MP3 conversions have been kept; failed source FLAC files remain.")
+        return 1
+
+    for source, _ in converted:
+        source.unlink()
+
+    removed_sidecars = cleanup_sidecars(root)
+    print(f"\nSuccessfully converted and verified {len(converted)} file(s).")
+    print(f"Deleted {len(converted)} original FLAC file(s).")
+    print(f"Removed {len(removed_sidecars)} sidecar/image file(s).")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
