@@ -77,6 +77,41 @@ def get_cover(audio: FLAC, directory: Path):
     return None
 
 
+
+def safe_filename_component(value: str) -> str:
+    """Make a metadata value safe for a Windows filename."""
+    value = re.sub(r'[<>:"/\\\\|?*\\x00-\\x1f]', "_", value)
+    value = re.sub(r"\\s+", " ", value).strip().rstrip(".")
+    return value or "Unknown"
+
+
+def output_filename(audio: FLAC, source: Path) -> str:
+    """Build the filename using the convention: 01 Artist - Title.mp3."""
+    tags = audio.tags or {}
+    track = track_number(first_tag(tags, "tracknumber", "track_number", "track"))
+    album_artist = first_tag(tags, "albumartist", "album artist", "album_artist")
+    artist_values = tags.get("artist", [])
+    if isinstance(artist_values, str):
+        artist_values = [artist_values]
+    artist = " ft. ".join(str(value).strip() for value in artist_values if str(value).strip())
+    artist = normalise_artist(artist) or album_artist
+    title = first_tag(tags, "title")
+
+    parts = []
+    if track:
+        parts.append(track)
+    if artist:
+        parts.append(safe_filename_component(artist))
+    if title:
+        title_part = safe_filename_component(title)
+        if artist:
+            parts[-1] = parts[-1] + " - " + title_part
+        else:
+            parts.append(title_part)
+    if not parts:
+        return source.stem + ".mp3"
+    return " ".join(parts) + ".mp3"
+
 def write_metadata(destination: Path, audio: FLAC):
     tags = ID3()
     source_tags = audio.tags or {}
@@ -119,13 +154,13 @@ def write_metadata(destination: Path, audio: FLAC):
 
 
 def convert_one(source: Path, ffmpeg: str) -> Path:
-    destination = source.with_suffix(".mp3")
-    if destination.exists():
-        raise RuntimeError(f"Output already exists; leaving source untouched: {destination.name}")
-
     audio = FLAC(source)
     if audio.info.length <= 0:
         raise RuntimeError("FLAC has no readable audio duration")
+
+    destination = source.with_name(output_filename(audio, source))
+    if destination.exists():
+        raise RuntimeError(f"Output already exists; leaving source untouched: {destination.name}")
 
     temporary = destination.with_name(destination.stem + ".converting.mp3")
     try:
