@@ -58,27 +58,31 @@ def artist_and_title(tags) -> tuple[str, str]:
     # Remove only the featured-artist parenthetical, preserving later title
     # qualifiers such as (Acoustic Guitar Version) or (Zedd Remix).
     match = re.search(
-        r"\s*[\(\[]\s*(?:featuring|feat\.?|ft\.?)\s+([^\)\]]+?)\s*[\)\]]",
+        r"\s*[\(\[]\s*((?:featuring|feat\.?|ft\.?)|with)\s+([^\)\]]+?)\s*[\)\]]",
         title,
         flags=re.IGNORECASE,
     )
     if match:
-        featured = match.group(1).strip()
+        connector = match.group(1).lower()
+        featured = match.group(2).strip()
         title = (title[:match.start()] + title[match.end():]).strip()
         if featured and featured.casefold() not in artist.casefold():
-            artist = f"{artist} ft. {featured}" if artist else featured
+            separator = " with " if connector == "with" else " ft. "
+            artist = f"{artist}{separator}{featured}" if artist else featured
     else:
         # Also accept an unbracketed feature credit at the very end.
         match = re.search(
-            r"\s+(?:featuring|feat\.?|ft\.?)\s+(.+?)\s*$",
+            r"\s+((?:featuring|feat\.?|ft\.?)|with)\s+(.+?)\s*$",
             title,
             flags=re.IGNORECASE,
         )
         if match:
-            featured = match.group(1).strip()
+            connector = match.group(1).lower()
+            featured = match.group(2).strip()
             title = title[:match.start()].rstrip(" -–—")
             if featured and featured.casefold() not in artist.casefold():
-                artist = f"{artist} ft. {featured}" if artist else featured
+                separator = " with " if connector == "with" else " ft. "
+                artist = f"{artist}{separator}{featured}" if artist else featured
 
     return normalise_artist(artist), title
 
