@@ -72,7 +72,7 @@ def artist_and_title(tags) -> tuple[str, str]:
     else:
         # Also accept an unbracketed feature credit at the very end.
         match = re.search(
-            r"\s+((?:featuring|feat\.?|ft\.?)|with)\s+(.+?)\s*$",
+            r"\s+(featuring|feat\.?|ft\.?)\s+(.+?)\s*$",
             title,
             flags=re.IGNORECASE,
         )
@@ -237,7 +237,7 @@ def id3_text(tags: ID3, frame_id: str, separator: str = " ") -> str:
     return separator.join(str(value).strip() for value in values if str(value).strip())
 
 
-def normalise_mp3(source: Path, genre_override: str | None = None) -> tuple[bool, str, str]:
+def normalise_mp3(source: Path, genre_override: str | None = None) -> tuple[bool, str, str, list[str]]:
     """Normalise selected ID3 fields and rename the MP3 to match its tags."""
     audio = MP3(source, ID3=ID3)
     if not audio.info or audio.info.length <= 0:
@@ -271,30 +271,43 @@ def normalise_mp3(source: Path, genre_override: str | None = None) -> tuple[bool
     if target.exists() and not same_file:
         raise RuntimeError(f"Target filename already exists; leaving file unchanged: {target.name}")
 
-    # Replace only the fields this utility manages. APIC artwork and unrelated
-    # ID3 frames are deliberately retained.
-    for frame_id in ("TIT2", "TALB", "TPE1", "TPE2", "TRCK", "TDRC", "TCON"):
-        tags.delall(frame_id)
+    # Compare desired values with the existing tags first. Only write ID3 data
+    # when a managed field actually differs; preserve APIC and unrelated frames.
+    desired_frames = {
+        "TIT2": title,
+        "TALB": source_values["album"],
+        "TPE1": artist,
+        "TPE2": source_values["albumartist"],
+        "TRCK": track,
+        "TDRC": year,
+        "TCON": genre,
+    }
+    changed_fields = []
+    field_names = {
+        "TIT2": "Title", "TALB": "Album", "TPE1": "Artist",
+        "TPE2": "Album Artist", "TRCK": "Track", "TDRC": "Year",
+        "TCON": "Genre",
+    }
+    for frame_id, desired in desired_frames.items():
+        current = id3_text(tags, frame_id)
+        if current != desired:
+            changed_fields.append(field_names[frame_id])
 
-    if title:
-        tags.add(TIT2(encoding=3, text=title))
-    if source_values["album"]:
-        tags.add(TALB(encoding=3, text=source_values["album"]))
-    if artist:
-        tags.add(TPE1(encoding=3, text=artist))
-    if source_values["albumartist"]:
-        tags.add(TPE2(encoding=3, text=source_values["albumartist"]))
-    if track:
-        tags.add(TRCK(encoding=3, text=track))
-    if year:
-        tags.add(TDRC(encoding=3, text=year))
-    if genre:
-        tags.add(TCON(encoding=3, text=genre))
-
-    tags.save(source, v2_version=3)
-    verified = MP3(source, ID3=ID3)
-    if not verified.tags:
-        raise RuntimeError("MP3 metadata could not be verified after saving")
+    if changed_fields:
+        frame_types = {
+            "TIT2": TIT2, "TALB": TALB, "TPE1": TPE1, "TPE2": TPE2,
+            "TRCK": TRCK, "TDRC": TDRC, "TCON": TCON,
+        }
+        for frame_id, desired in desired_frames.items():
+            tags.delall(frame_id)
+            if desired:
+                tags.add(frame_types[frame_id](encoding=3, text=desired))
+        tags.save(source, v2_version=3)
+        verified = MP3(source, ID3=ID3)
+        if not verified.tags:
+            raise RuntimeError("MP3 metadata could not be verified after saving")
+    else:
+        verified = audio
 
     if target != source:
         if same_file:
@@ -309,7 +322,7 @@ def normalise_mp3(source: Path, genre_override: str | None = None) -> tuple[bool
         else:
             source.rename(target)
 
-    return bool(verified.tags.getall("APIC")), genre or "Not set", target.name
+    return bool(verified.tags and verified.tags.getall("APIC")), genre or "Not set", target.name, changed_fields
 
 
 def album_directories(root: Path) -> list[Path]:
@@ -397,14 +410,23 @@ def process_album(
 
     failures = []
     cover_count = 0
+    changed_count = 0
+    unchanged_count = 0
     genres = set()
     for source in mp3s:
         try:
-            cover, genre, final_name = normalise_mp3(source, genre_override)
+            cover, genre, final_name, changed_fields = normalise_mp3(source, genre_override)
             cover_count += int(cover)
             genres.add(genre)
-            action = f"Renamed to: {final_name}" if final_name != source.name else "Filename unchanged"
-            print(f"  Updated: {source.name} | {action} | Cover art: {cover} | Genre: {genre}")
+            changes = list(changed_fields)
+            if final_name != source.name:
+                changes.append(f"Filename → {final_name}")
+            if changes:
+                changed_count += 1
+                print(f"  CHANGED: {source.name} | {', '.join(changes)}")
+            else:
+                unchanged_count += 1
+                print(f"  UNCHANGED: {source.name}")
         except Exception as exc:
             failures.append((source, str(exc)))
             print(f"  FAILED: {source.name}: {exc}", file=sys.stderr)
@@ -412,7 +434,7 @@ def process_album(
     if failures:
         return {"status": "failed", "album": relative, "reason": f"{len(failures)} MP3 normalisation(s) failed"}
     genre_list = sorted(genres, key=str.casefold)
-    print(f"  SUCCESS: {len(mp3s)} MP3 file(s) normalised; audio unchanged.")
+    print(f"  SUCCESS: {changed_count} changed; {unchanged_count} already normalised; audio unchanged.")
     print(f"  Cover art: {cover_count}/{len(mp3s)} track(s). Genre: {'; '.join(genre_list)}")
     return {"status": "normalised", "album": relative, "count": len(mp3s),
             "cover_count": cover_count, "genres": genre_list}
