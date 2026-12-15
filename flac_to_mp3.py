@@ -148,7 +148,7 @@ def output_filename(audio: FLAC, source: Path) -> str:
         return source.stem + ".mp3"
     return " ".join(parts) + ".mp3"
 
-def write_metadata(destination: Path, audio: FLAC):
+def write_metadata(destination: Path, audio: FLAC, genre_override: str | None = None) -> bool:
     tags = ID3()
     source_tags = audio.tags or {}
 
@@ -159,7 +159,7 @@ def write_metadata(destination: Path, audio: FLAC):
 
     track = track_number(first_tag(source_tags, "tracknumber", "track_number", "track"))
     year = year_value(first_tag(source_tags, "date", "year", "originaldate", "original_date"))
-    genre = first_tag(source_tags, "genre")
+    genre = genre_override if genre_override is not None else first_tag(source_tags, "genre")
 
     if title:
         tags.add(TIT2(encoding=3, text=title))
@@ -182,9 +182,10 @@ def write_metadata(destination: Path, audio: FLAC):
         tags.add(APIC(encoding=3, mime=mime, type=3, desc="Cover", data=data))
 
     tags.save(destination, v2_version=3)
+    return cover is not None
 
 
-def convert_one(source: Path, ffmpeg: str) -> Path:
+def convert_one(source: Path, ffmpeg: str, genre_override: str | None = None) -> tuple[Path, bool, str]:
     audio = FLAC(source)
     if audio.info.length <= 0:
         raise RuntimeError("FLAC has no readable audio duration")
@@ -205,16 +206,18 @@ def convert_one(source: Path, ffmpeg: str) -> Path:
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or "FFmpeg conversion failed")
 
-        write_metadata(temporary, audio)
-
+        cover_available = write_metadata(temporary, audio, genre_override)
         converted = MP3(temporary, ID3=ID3)
         if not converted.info or converted.info.length <= 0:
             raise RuntimeError("Converted MP3 failed audio verification")
         if not converted.tags:
             raise RuntimeError("Converted MP3 has no ID3 metadata")
+        if cover_available and not converted.tags.getall("APIC"):
+            raise RuntimeError("Cover art was selected but is missing from the converted MP3")
 
         temporary.replace(destination)
-        return destination
+        source_genre = genre_override if genre_override is not None else first_tag(audio.tags or {}, "genre")
+        return destination, cover_available, source_genre or "Not set"
     finally:
         if temporary.exists():
             temporary.unlink()
@@ -238,6 +241,7 @@ def main() -> int:
                     "then remove source and sidecar files."
     )
     parser.add_argument("directory", type=Path, help="Directory to process recursively")
+    parser.add_argument("-g", "--genre", help="Override the genre tag for every converted track")
     args = parser.parse_args()
 
     root = args.directory.expanduser().resolve()
@@ -262,9 +266,9 @@ def main() -> int:
     for index, source in enumerate(sources, start=1):
         print(f"[{index}/{len(sources)}] {source.relative_to(root)}")
         try:
-            output = convert_one(source, ffmpeg)
-            converted.append((source, output))
-            print(f"  Created: {output.name}")
+            output, cover_available, genre = convert_one(source, ffmpeg, args.genre)
+            converted.append((source, output, cover_available, genre))
+            print(f"  Created: {output.name} | Cover art: {cover_available} | Genre: {genre}")
         except Exception as exc:
             failures.append((source, str(exc)))
             print(f"  FAILED: {exc}", file=sys.stderr)
@@ -274,13 +278,18 @@ def main() -> int:
         print("Successful MP3 conversions have been kept; failed source FLAC files remain.")
         return 1
 
-    for source, _ in converted:
+    for source, _, _, _ in converted:
         source.unlink()
 
     removed_sidecars = cleanup_sidecars(root)
     print(f"\nSuccessfully converted and verified {len(converted)} file(s).")
     print(f"Deleted {len(converted)} original FLAC file(s).")
     print(f"Removed {len(removed_sidecars)} sidecar/image file(s).")
+    cover_count = sum(1 for _, _, has_cover, _ in converted if has_cover)
+    genres = sorted({genre for _, _, _, genre in converted}, key=str.casefold)
+    all_have_cover = cover_count == len(converted)
+    print(f"Cover art available: {cover_count}/{len(converted)} track(s) (true for all: {all_have_cover}).")
+    print("Genre: " + "; ".join(genres))
     return 0
 
 
