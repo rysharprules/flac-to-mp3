@@ -45,6 +45,21 @@ def year_value(value: str) -> str:
     return match.group(1) if match else ""
 
 
+def artist_already_credits(artist: str, featured: str) -> bool:
+    """Return True when every artist named in a title credit is already in Artist."""
+    def names(value: str) -> set[str]:
+        value = re.sub(r"\\b(?:featuring|feat\\.?|ft\\.?|with)\\b", ",", value, flags=re.IGNORECASE)
+        return {
+            re.sub(r"\\s+", " ", name).strip(" .")
+            for name in re.split(r"[,/&]+|\\s+and\\s+", value, flags=re.IGNORECASE)
+            if name.strip(" .")
+        }
+
+    existing = {name.casefold() for name in names(artist)}
+    credited = {name.casefold() for name in names(featured)}
+    return bool(credited) and credited.issubset(existing)
+
+
 def artist_and_title(tags) -> tuple[str, str]:
     """Move a trailing featured-artist credit from Title into Artist."""
     artist_values = tags.get("artist", [])
@@ -66,7 +81,7 @@ def artist_and_title(tags) -> tuple[str, str]:
         connector = match.group(1).lower()
         featured = match.group(2).strip()
         title = (title[:match.start()] + title[match.end():]).strip()
-        if featured and featured.casefold() not in artist.casefold():
+        if featured and not artist_already_credits(artist, featured):
             separator = " with " if connector == "with" else " ft. "
             artist = f"{artist}{separator}{featured}" if artist else featured
     else:
@@ -80,7 +95,7 @@ def artist_and_title(tags) -> tuple[str, str]:
             connector = match.group(1).lower()
             featured = match.group(2).strip()
             title = title[:match.start()].rstrip(" -–—")
-            if featured and featured.casefold() not in artist.casefold():
+            if featured and not artist_already_credits(artist, featured):
                 separator = " with " if connector == "with" else " ft. "
                 artist = f"{artist}{separator}{featured}" if artist else featured
 
@@ -248,7 +263,7 @@ def normalise_mp3(source: Path, genre_override: str | None = None) -> tuple[bool
     tags = audio.tags
 
     source_values = {
-        "artist": id3_text(tags, "TPE1", " ft. "),
+        "artist": id3_text(tags, "TPE1", ", "),
         "albumartist": id3_text(tags, "TPE2"),
         "title": id3_text(tags, "TIT2"),
         "album": id3_text(tags, "TALB"),
