@@ -223,9 +223,86 @@ def convert_one(source: Path, ffmpeg: str, genre_override: str | None = None) ->
             temporary.unlink()
 
 
-def cleanup_sidecars(root: Path) -> list[Path]:
+
+def id3_text(tags: ID3, frame_id: str) -> str:
+    frame = tags.get(frame_id)
+    if not frame:
+        return ""
+    values = getattr(frame, "text", [])
+    if isinstance(values, str):
+        values = [values]
+    return " ".join(str(value).strip() for value in values if str(value).strip())
+
+
+def normalise_mp3(source: Path, genre_override: str | None = None) -> tuple[bool, str]:
+    """Update selected ID3 fields in place without re-encoding or renaming the MP3."""
+    audio = MP3(source, ID3=ID3)
+    if not audio.info or audio.info.length <= 0:
+        raise RuntimeError("MP3 has no readable audio duration")
+
+    if audio.tags is None:
+        audio.add_tags()
+    tags = audio.tags
+
+    source_values = {
+        "artist": id3_text(tags, "TPE1"),
+        "albumartist": id3_text(tags, "TPE2"),
+        "title": id3_text(tags, "TIT2"),
+        "album": id3_text(tags, "TALB"),
+        "tracknumber": id3_text(tags, "TRCK"),
+        "date": id3_text(tags, "TDRC"),
+        "genre": id3_text(tags, "TCON"),
+    }
+    artist, title = artist_and_title(source_values)
+    track = track_number(source_values["tracknumber"])
+    year = year_value(source_values["date"])
+    genre = genre_override if genre_override is not None else source_values["genre"]
+
+    # Replace only the fields this utility manages. APIC artwork and unrelated
+    # ID3 frames are deliberately retained.
+    for frame_id in ("TIT2", "TALB", "TPE1", "TPE2", "TRCK", "TDRC", "TCON"):
+        tags.delall(frame_id)
+
+    if title:
+        tags.add(TIT2(encoding=3, text=title))
+    if source_values["album"]:
+        tags.add(TALB(encoding=3, text=source_values["album"]))
+    if artist:
+        tags.add(TPE1(encoding=3, text=artist))
+    if source_values["albumartist"]:
+        tags.add(TPE2(encoding=3, text=source_values["albumartist"]))
+    if track:
+        tags.add(TRCK(encoding=3, text=track))
+    if year:
+        tags.add(TDRC(encoding=3, text=year))
+    if genre:
+        tags.add(TCON(encoding=3, text=genre))
+
+    tags.save(source, v2_version=3)
+    verified = MP3(source, ID3=ID3)
+    if not verified.tags:
+        raise RuntimeError("MP3 metadata could not be verified after saving")
+    return bool(verified.tags.getall("APIC")), genre or "Not set"
+
+
+def album_directories(root: Path) -> list[Path]:
+    """Return directories containing audio files directly, not nested album files."""
+    directories = [root]
+    directories.extend(path for path in root.rglob("*") if path.is_dir())
+    supported = []
+    for directory in directories:
+        if any(
+            path.is_file() and path.suffix.lower() in {".flac", ".mp3"}
+            for path in directory.iterdir()
+        ):
+            supported.append(directory)
+    return supported
+
+
+def cleanup_sidecars(album: Path) -> list[Path]:
+    """Remove sidecars and loose artwork from this album folder only."""
     removed = []
-    for path in root.rglob("*"):
+    for path in album.iterdir():
         if path.is_file() and (
             path.suffix.lower() in SIDECAR_EXTENSIONS
             or path.suffix.lower() in IMAGE_EXTENSIONS
@@ -235,62 +312,135 @@ def cleanup_sidecars(root: Path) -> list[Path]:
     return removed
 
 
+def process_album(
+    album: Path,
+    root: Path,
+    ffmpeg: str | None,
+    genre_override: str | None,
+    dry_run: bool,
+) -> dict:
+    flacs = sorted(p for p in album.iterdir() if p.is_file() and p.suffix.lower() == ".flac")
+    mp3s = sorted(p for p in album.iterdir() if p.is_file() and p.suffix.lower() == ".mp3")
+    relative = album.relative_to(root) if album != root else Path(".")
+
+    if flacs and mp3s:
+        print(f"  SKIPPED {relative}: contains both FLAC and MP3 files.")
+        return {"status": "skipped", "album": relative, "reason": "mixed FLAC/MP3"}
+    if not flacs and not mp3s:
+        return {"status": "skipped", "album": relative, "reason": "no supported audio"}
+
+    mode = "convert FLAC" if flacs else "normalise MP3"
+    tracks = flacs if flacs else mp3s
+    print(f"\n{relative} — {mode} ({len(tracks)} track(s))")
+
+    if dry_run:
+        for track in tracks:
+            print(f"  WOULD PROCESS: {track.name}")
+        if flacs:
+            print("  WOULD remove original FLACs and album sidecars/artwork after all conversions succeed.")
+        return {"status": "dry-run", "album": relative, "count": len(tracks)}
+
+    if flacs:
+        if not ffmpeg:
+            return {"status": "failed", "album": relative, "reason": "FFmpeg not found"}
+        converted = []
+        failures = []
+        for source in flacs:
+            try:
+                output, cover, genre = convert_one(source, ffmpeg, genre_override)
+                converted.append((source, output, cover, genre))
+                print(f"  Created: {output.name} | Cover art: {cover} | Genre: {genre}")
+            except Exception as exc:
+                failures.append((source, str(exc)))
+                print(f"  FAILED: {source.name}: {exc}", file=sys.stderr)
+
+        if failures:
+            print("  Album cleanup skipped; all original FLACs and sidecars/artwork remain.")
+            return {"status": "failed", "album": relative, "reason": f"{len(failures)} conversion(s) failed"}
+
+        for source, _, _, _ in converted:
+            source.unlink()
+        removed = cleanup_sidecars(album)
+        cover_count = sum(1 for _, _, cover, _ in converted if cover)
+        genres = sorted({genre for _, _, _, genre in converted}, key=str.casefold)
+        print(f"  SUCCESS: {len(converted)} converted; removed {len(removed)} sidecar/image file(s).")
+        print(f"  Cover art: {cover_count}/{len(converted)} track(s). Genre: {'; '.join(genres)}")
+        return {"status": "converted", "album": relative, "count": len(converted),
+                "cover_count": cover_count, "genres": genres}
+
+    failures = []
+    cover_count = 0
+    genres = set()
+    for source in mp3s:
+        try:
+            cover, genre = normalise_mp3(source, genre_override)
+            cover_count += int(cover)
+            genres.add(genre)
+            print(f"  Updated: {source.name} | Cover art: {cover} | Genre: {genre}")
+        except Exception as exc:
+            failures.append((source, str(exc)))
+            print(f"  FAILED: {source.name}: {exc}", file=sys.stderr)
+
+    if failures:
+        return {"status": "failed", "album": relative, "reason": f"{len(failures)} MP3 normalisation(s) failed"}
+    genre_list = sorted(genres, key=str.casefold)
+    print(f"  SUCCESS: {len(mp3s)} MP3 file(s) normalised in place; audio unchanged.")
+    print(f"  Cover art: {cover_count}/{len(mp3s)} track(s). Genre: {'; '.join(genre_list)}")
+    return {"status": "normalised", "album": relative, "count": len(mp3s),
+            "cover_count": cover_count, "genres": genre_list}
+
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Recursively convert FLAC files to 320 kbps MP3, normalise tags, "
-                    "then remove source and sidecar files."
+        description="Convert FLAC albums to tagged 320 kbps MP3 or normalise existing MP3 tags."
     )
-    parser.add_argument("directory", type=Path, help="Directory to process recursively")
-    parser.add_argument("-g", "--genre", help="Override the genre tag for every converted track")
+    parser.add_argument("directory", type=Path, help="Album directory or artist directory containing album folders")
+    parser.add_argument("-g", "--genre", help="Override the genre tag for every processed track")
+    parser.add_argument("--dry-run", action="store_true", help="Preview album detection and planned actions without changing files")
     args = parser.parse_args()
 
     root = args.directory.expanduser().resolve()
     if not root.is_dir():
         parser.error(f"Not a directory: {root}")
 
-    ffmpeg = shutil.which("ffmpeg")
-    if not ffmpeg:
+    albums = album_directories(root)
+    if not albums:
+        print(f"No MP3 or FLAC files found under: {root}")
+        print("No files were changed.")
+        return 0
+
+    needs_ffmpeg = any(
+        any(p.is_file() and p.suffix.lower() == ".flac" for p in album.iterdir())
+        for album in albums
+    )
+    ffmpeg = shutil.which("ffmpeg") if needs_ffmpeg and not args.dry_run else None
+    if needs_ffmpeg and not args.dry_run and not ffmpeg:
         print("Error: FFmpeg was not found. Install FFmpeg and add it to PATH.", file=sys.stderr)
         return 2
 
-    sources = sorted(p for p in root.rglob("*") if p.is_file() and p.suffix.lower() == ".flac")
-    if not sources:
-        print(f"No FLAC files found under: {root}")
-        print("No files were removed.")
-        return 0
+    print(f"Found {len(albums)} album folder(s) under: {root}")
+    if args.genre is not None:
+        print(f"Genre override: {args.genre}")
+    if args.dry_run:
+        print("DRY RUN — no files will be modified or deleted.")
 
-    print(f"Found {len(sources)} FLAC file(s). Encoding at {AUDIO_BITRATE} CBR.")
-    converted = []
-    failures = []
+    results = []
+    for album in albums:
+        results.append(process_album(album, root, ffmpeg, args.genre, args.dry_run))
 
-    for index, source in enumerate(sources, start=1):
-        print(f"[{index}/{len(sources)}] {source.relative_to(root)}")
-        try:
-            output, cover_available, genre = convert_one(source, ffmpeg, args.genre)
-            converted.append((source, output, cover_available, genre))
-            print(f"  Created: {output.name} | Cover art: {cover_available} | Genre: {genre}")
-        except Exception as exc:
-            failures.append((source, str(exc)))
-            print(f"  FAILED: {exc}", file=sys.stderr)
-
-    if failures:
-        print("\nOne or more conversions failed. No FLAC, cue, playlist, info, or image files were deleted.")
-        print("Successful MP3 conversions have been kept; failed source FLAC files remain.")
-        return 1
-
-    for source, _, _, _ in converted:
-        source.unlink()
-
-    removed_sidecars = cleanup_sidecars(root)
-    print(f"\nSuccessfully converted and verified {len(converted)} file(s).")
-    print(f"Deleted {len(converted)} original FLAC file(s).")
-    print(f"Removed {len(removed_sidecars)} sidecar/image file(s).")
-    cover_count = sum(1 for _, _, has_cover, _ in converted if has_cover)
-    genres = sorted({genre for _, _, _, genre in converted}, key=str.casefold)
-    all_have_cover = cover_count == len(converted)
-    print(f"Cover art available: {cover_count}/{len(converted)} track(s) (true for all: {all_have_cover}).")
-    print("Genre: " + "; ".join(genres))
-    return 0
+    converted = sum(r.get("count", 0) for r in results if r["status"] == "converted")
+    normalised = sum(r.get("count", 0) for r in results if r["status"] == "normalised")
+    failed = sum(1 for r in results if r["status"] == "failed")
+    skipped = sum(1 for r in results if r["status"] == "skipped")
+    print("\n" + "=" * 60)
+    if args.dry_run:
+        planned = sum(1 for r in results if r["status"] == "dry-run")
+        print(f"Dry run complete: {planned} album(s) would be processed; {skipped} skipped.")
+    else:
+        print(f"Complete: {converted} FLAC track(s) converted; {normalised} MP3 track(s) normalised.")
+        print(f"Failed albums: {failed} | Skipped albums: {skipped}")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
