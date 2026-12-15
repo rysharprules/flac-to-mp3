@@ -53,6 +53,13 @@ The directory is scanned recursively, so you can also point it at your whole mus
 
     py flac_to_mp3.py "D:\Music"
 
+Override the genre for every converted track with `-g` or `--genre`:
+
+    py flac_to_mp3.py "D:\\Music\\Cosmic Gate" -g Electronic
+    py flac_to_mp3.py "D:\\Music\\Cosmic Gate" --genre Electronic
+
+Without this option, each track keeps its existing genre. The completion summary reports how many converted tracks have embedded cover art and the genre value(s) written.
+
 Paths containing spaces should be enclosed in quotes.
 
 ## What gets removed?
