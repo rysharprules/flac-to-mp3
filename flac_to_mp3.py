@@ -400,10 +400,11 @@ def process_album(
     genres = set()
     for source in mp3s:
         try:
-            cover, genre = normalise_mp3(source, genre_override)
+            cover, genre, final_name = normalise_mp3(source, genre_override)
             cover_count += int(cover)
             genres.add(genre)
-            print(f"  Updated: {source.name} | Cover art: {cover} | Genre: {genre}")
+            action = f"Renamed to: {final_name}" if final_name != source.name else "Filename unchanged"
+            print(f"  Updated: {source.name} | {action} | Cover art: {cover} | Genre: {genre}")
         except Exception as exc:
             failures.append((source, str(exc)))
             print(f"  FAILED: {source.name}: {exc}", file=sys.stderr)
