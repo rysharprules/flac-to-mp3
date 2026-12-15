@@ -6,7 +6,7 @@ A small Python command-line utility that recursively converts FLAC music files t
 
 - Recursively scans the selected directory and its subdirectories.
 - Names output files using `01 Artist - Title.mp3`, for example `01 Zedd ft. Bahari - Addicted to a Memory.mp3`.
-- Moves featured-artist credits such as `(feat. Bahari)` from the Title tag into the Artist tag, while preserving other title qualifiers such as `(Acoustic Guitar Version)` and `(Zedd Remix)`.
+- Moves featured-artist credits such as `(feat. Bahari)` and `(with Jaren)` from the Title tag into the Artist tag, while preserving other title qualifiers such as `(Acoustic Guitar Version)` and `(Zedd Remix)`.
 - Converts FLAC audio to 320 kbps constant-bitrate MP3 using FFmpeg.
 - Preserves these tags:
   - Album artwork (embedded in the MP3)
@@ -17,7 +17,7 @@ A small Python command-line utility that recursively converts FLAC music files t
   - Album
   - Year
   - Genre
-- Normalises feat, feat., featuring, ft and ft. to ft. in the Artist field, including parenthesised featured-artist credits in the Title tag. Other parenthesised title qualifiers, including acoustic versions and remixes, are retained.
+- Normalises feat, feat., featuring, ft and ft. to `ft.` in the Artist field. A `with` credit remains `with` (for example, `Cosmic Gate with Jaren`). Parenthesised or trailing credits are moved out of Title. Other parenthesised title qualifiers, including acoustic versions and remixes, are retained.
 - Keeps Album Artist separate from Artist.
 - Uses embedded FLAC artwork first; if none exists, it looks for an image file in the same album folder. Preferred image names are cover, folder, front, album and artwork.
 - Verifies the generated MP3 before publishing it.
