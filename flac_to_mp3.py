@@ -48,7 +48,7 @@ def year_value(value: str) -> str:
 def artist_already_credits(artist: str, featured: str) -> bool:
     """Return True when every artist named in a title credit is already in Artist."""
     def names(value: str) -> set[str]:
-        value = re.sub(r"\b(?:featuring|feat\.?|ft\.?|with)\\b", ",", value, flags=re.IGNORECASE)
+        value = re.sub(r"\b(?:featuring|feat\.?|ft\.?|with)\b", ",", value, flags=re.IGNORECASE)
         return {
             re.sub(r"\s+", " ", name).strip(" .")
             for name in re.split(r"[,/&]+|\s+and\s+", value, flags=re.IGNORECASE)
