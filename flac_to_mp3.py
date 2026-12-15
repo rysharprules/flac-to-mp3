@@ -58,7 +58,7 @@ def artist_and_title(tags) -> tuple[str, str]:
     # Match credits such as "Song (feat. Guest)", "Song [featuring Guest]",
     # or "Song ft. Guest" at the end of the title.
     match = re.search(
-        r"\\s*(?:\\(|\\[)?\\s*(?:featuring|feat\\.?|ft\\.?)\\s+(.+?)\\s*(?:\\)|\\])?\\s*$",
+        r"\s*(?:\(|\[)?\s*(?:featuring|feat\.?|ft\.?)\s+(.+?)\s*(?:\)|\])?\s*$",
         title,
         flags=re.IGNORECASE,
     )
