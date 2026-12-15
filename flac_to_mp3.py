@@ -127,11 +127,10 @@ def safe_filename_component(value: str) -> str:
     return value or "Unknown"
 
 
-def output_filename(audio: FLAC, source: Path) -> str:
-    """Build the filename using the convention: 01 Artist - Title.mp3."""
-    tags = audio.tags or {}
-    track = track_number(first_tag(tags, "tracknumber", "track_number", "track"))
-    artist, title = artist_and_title(tags)
+def output_filename_from_values(values, source: Path) -> str:
+    """Build the consistent filename: 01 Artist - Title.mp3."""
+    track = track_number(first_tag(values, "tracknumber", "track_number", "track"))
+    artist, title = artist_and_title(values)
 
     parts = []
     if track:
@@ -147,6 +146,10 @@ def output_filename(audio: FLAC, source: Path) -> str:
     if not parts:
         return source.stem + ".mp3"
     return " ".join(parts) + ".mp3"
+
+
+def output_filename(audio: FLAC, source: Path) -> str:
+    return output_filename_from_values(audio.tags or {}, source)
 
 def write_metadata(destination: Path, audio: FLAC, genre_override: str | None = None) -> bool:
     tags = ID3()
@@ -234,8 +237,8 @@ def id3_text(tags: ID3, frame_id: str, separator: str = " ") -> str:
     return separator.join(str(value).strip() for value in values if str(value).strip())
 
 
-def normalise_mp3(source: Path, genre_override: str | None = None) -> tuple[bool, str]:
-    """Update selected ID3 fields in place without re-encoding or renaming the MP3."""
+def normalise_mp3(source: Path, genre_override: str | None = None) -> tuple[bool, str, str]:
+    """Normalise selected ID3 fields and rename the MP3 to match its tags."""
     audio = MP3(source, ID3=ID3)
     if not audio.info or audio.info.length <= 0:
         raise RuntimeError("MP3 has no readable audio duration")
@@ -257,6 +260,15 @@ def normalise_mp3(source: Path, genre_override: str | None = None) -> tuple[bool
     track = track_number(source_values["tracknumber"])
     year = year_value(source_values["date"])
     genre = genre_override if genre_override is not None else source_values["genre"]
+
+    # Determine the final name before modifying anything, so collisions are safe.
+    normalised_values = dict(source_values)
+    normalised_values["artist"] = artist
+    normalised_values["title"] = title
+    normalised_values["tracknumber"] = track
+    target = source.with_name(output_filename_from_values(normalised_values, source))
+    if target != source and target.exists():
+        raise RuntimeError(f"Target filename already exists; leaving file unchanged: {target.name}")
 
     # Replace only the fields this utility manages. APIC artwork and unrelated
     # ID3 frames are deliberately retained.
@@ -282,7 +294,11 @@ def normalise_mp3(source: Path, genre_override: str | None = None) -> tuple[bool
     verified = MP3(source, ID3=ID3)
     if not verified.tags:
         raise RuntimeError("MP3 metadata could not be verified after saving")
-    return bool(verified.tags.getall("APIC")), genre or "Not set"
+
+    if target != source:
+        source.rename(target)
+
+    return bool(verified.tags.getall("APIC")), genre or "Not set", target.name
 
 
 def album_directories(root: Path) -> list[Path]:
@@ -384,7 +400,7 @@ def process_album(
     if failures:
         return {"status": "failed", "album": relative, "reason": f"{len(failures)} MP3 normalisation(s) failed"}
     genre_list = sorted(genres, key=str.casefold)
-    print(f"  SUCCESS: {len(mp3s)} MP3 file(s) normalised in place; audio unchanged.")
+    print(f"  SUCCESS: {len(mp3s)} MP3 file(s) normalised; audio unchanged.")
     print(f"  Cover art: {cover_count}/{len(mp3s)} track(s). Genre: {'; '.join(genre_list)}")
     return {"status": "normalised", "album": relative, "count": len(mp3s),
             "cover_count": cover_count, "genres": genre_list}
@@ -393,9 +409,9 @@ def process_album(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Convert FLAC albums to tagged 320 kbps MP3 or normalise existing MP3 tags."
+        description="Convert FLAC albums and normalise MP3 metadata and filenames."
     )
-    parser.add_argument("directory", type=Path, help="Album directory or artist directory containing album folders")
+    parser.add_argument("directory", nargs="?", type=Path, default=Path.cwd(), help="Album or artist directory (defaults to the current directory)")
     parser.add_argument("-g", "--genre", help="Override the genre tag for every processed track")
     parser.add_argument("--dry-run", action="store_true", help="Preview album detection and planned actions without changing files")
     args = parser.parse_args()
