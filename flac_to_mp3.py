@@ -48,9 +48,9 @@ def year_value(value: str) -> str:
 def artist_already_credits(artist: str, featured: str) -> bool:
     """Return True when every artist named in a title credit is already in Artist."""
     def names(value: str) -> set[str]:
-        value = re.sub(r"\\b(?:featuring|feat\\.?|ft\\.?|with)\\b", ",", value, flags=re.IGNORECASE)
+        value = re.sub(r"\b(?:featuring|feat\\.?|ft\\.?|with)\\b", ",", value, flags=re.IGNORECASE)
         return {
-            re.sub(r"\\s+", " ", name).strip(" .")
+            re.sub(r"\s+", " ", name).strip(" .")
             for name in re.split(r"[,/&]+|\\s+and\\s+", value, flags=re.IGNORECASE)
             if name.strip(" .")
         }
@@ -65,7 +65,7 @@ def artist_and_title(tags) -> tuple[str, str]:
     artist_values = tags.get("artist", [])
     if isinstance(artist_values, str):
         artist_values = [artist_values]
-    artist = " ft. ".join(str(value).strip() for value in artist_values if str(value).strip())
+    artist = ", ".join(str(value).strip() for value in artist_values if str(value).strip())
     album_artist = first_tag(tags, "albumartist", "album artist", "album_artist")
     artist = normalise_artist(artist) or album_artist
     title = first_tag(tags, "title")
