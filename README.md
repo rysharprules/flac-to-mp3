@@ -54,9 +54,13 @@ You can point it at one album folder or an artist folder containing multiple alb
 
 ## Usage
 
-Process one album:
+Run from the current album or artist directory (the current directory is the default):
 
-    py flac_to_mp3.py "D:\Music\Artist\Album"
+    py C:\projects\flac-to-mp3\flac_to_mp3.py
+
+Or specify a directory explicitly:
+
+    py C:\projects\flac-to-mp3\flac_to_mp3.py "D:\Music\Artist\Album"
 
 Process an entire artist folder containing album subfolders:
 
@@ -67,7 +71,7 @@ Override the genre for every processed track:
     py flac_to_mp3.py "D:\Music\Cosmic Gate" -g Electronic
     py flac_to_mp3.py "D:\Music\Cosmic Gate" --genre Electronic
 
-Preview what would be processed without changing anything:
+Preview what would be processed without changing anything (also works from the current directory):
 
     py flac_to_mp3.py "D:\Music\Cosmic Gate" --dry-run
 
