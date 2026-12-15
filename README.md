@@ -12,7 +12,8 @@ You can point it at one album folder or an artist folder containing multiple alb
 - Recursively finds album folders, processing the audio files directly inside each folder as one album.
 - Detects FLAC or MP3 per album folder.
 - Converts FLAC to 320 kbps constant-bitrate MP3 using FFmpeg.
-- Normalises existing MP3 tags in place using Mutagen; audio data is left untouched.
+- Checks existing MP3 tags and updates only managed fields that actually differ; audio data is left untouched.
+- Reports each MP3 as **CHANGED** (with the fields and/or filename changed) or **UNCHANGED**.
 - Renames normalised MP3s to match the filename convention derived from their tags: `01 Artist - Title.mp3`.
 - Names converted files using `01 Artist - Title.mp3`, for example `01 Zedd ft. Bahari - Addicted to a Memory.mp3`.
 - Preserves/updates these metadata fields:
@@ -89,7 +90,7 @@ Each directory containing MP3 or FLAC files directly is treated as an album fold
 
 For a FLAC album, the original FLACs and loose sidecar/artwork files are removed only after every FLAC in that album has converted and passed verification. If any conversion in that album fails, all its original FLACs and sidecar/artwork files remain; any MP3s that converted successfully are kept.
 
-For an MP3 album, only the selected ID3 metadata fields are updated. The audio is not re-encoded and no files are deleted. Each MP3 is renamed to match its normalised track number, Artist and Title tags. If the intended filename is already occupied by another file, that track is left unchanged and reported as a failure. Existing artwork and unrelated ID3 frames are retained.
+For an MP3 album, the utility compares the selected ID3 metadata fields with their normalised values and writes tags only when at least one managed field differs. Each track is reported as **CHANGED** (listing the metadata fields and/or filename changed) or **UNCHANGED**. The audio is not re-encoded and no files are deleted. Each MP3 is renamed to match its normalised track number, Artist and Title tags. If the intended filename is already occupied by another file, that track is left unchanged and reported as a failure. Existing artwork and unrelated ID3 frames are retained.
 
 The FLAC cleanup applies only to files directly inside that album folder, not to sibling or nested album folders. Loose image files can be embedded as artwork during FLAC conversion before cleanup.
 
