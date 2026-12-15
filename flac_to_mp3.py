@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convert a music directory's FLAC files to tagged 320 kbps MP3 files."""
+"""Convert FLAC albums and normalise existing MP3 album metadata."""
 
 from __future__ import annotations
 
@@ -224,14 +224,14 @@ def convert_one(source: Path, ffmpeg: str, genre_override: str | None = None) ->
 
 
 
-def id3_text(tags: ID3, frame_id: str) -> str:
+def id3_text(tags: ID3, frame_id: str, separator: str = " ") -> str:
     frame = tags.get(frame_id)
     if not frame:
         return ""
     values = getattr(frame, "text", [])
     if isinstance(values, str):
         values = [values]
-    return " ".join(str(value).strip() for value in values if str(value).strip())
+    return separator.join(str(value).strip() for value in values if str(value).strip())
 
 
 def normalise_mp3(source: Path, genre_override: str | None = None) -> tuple[bool, str]:
@@ -245,7 +245,7 @@ def normalise_mp3(source: Path, genre_override: str | None = None) -> tuple[bool
     tags = audio.tags
 
     source_values = {
-        "artist": id3_text(tags, "TPE1"),
+        "artist": id3_text(tags, "TPE1", " ft. "),
         "albumartist": id3_text(tags, "TPE2"),
         "title": id3_text(tags, "TIT2"),
         "album": id3_text(tags, "TALB"),
