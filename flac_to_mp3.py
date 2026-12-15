@@ -308,6 +308,25 @@ def normalise_mp3(source: Path, genre_override: str | None = None) -> tuple[bool
         if current != desired:
             changed_fields.append(field_names[frame_id])
 
+    # If the album has loose artwork, embed it in tracks that do not
+    # already contain APIC art before the album-level image cleanup.
+    if not tags.getall("APIC"):
+        external_cover = find_external_cover(source.parent)
+        if external_cover:
+            mime_by_ext = {
+                ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+                ".webp": "image/webp", ".gif": "image/gif", ".bmp": "image/bmp",
+                ".tif": "image/tiff", ".tiff": "image/tiff",
+            }
+            tags.add(APIC(
+                encoding=3,
+                mime=mime_by_ext.get(external_cover.suffix.lower(), "application/octet-stream"),
+                type=3,
+                desc="Cover",
+                data=external_cover.read_bytes(),
+            ))
+            changed_fields.append("Artwork")
+
     if changed_fields:
         frame_types = {
             "TIT2": TIT2, "TALB": TALB, "TPE1": TPE1, "TPE2": TPE2,
@@ -354,6 +373,16 @@ def album_directories(root: Path) -> list[Path]:
     return supported
 
 
+def cleanup_images(album: Path) -> list[Path]:
+    """Remove loose artwork from this album folder only."""
+    removed = []
+    for path in album.iterdir():
+        if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS:
+            path.unlink()
+            removed.append(path)
+    return removed
+
+
 def cleanup_sidecars(album: Path) -> list[Path]:
     """Remove sidecars and loose artwork from this album folder only."""
     removed = []
@@ -393,6 +422,8 @@ def process_album(
             print(f"  WOULD PROCESS: {track.name}")
         if flacs:
             print("  WOULD remove original FLACs and album sidecars/artwork after all conversions succeed.")
+        else:
+            print("  WOULD embed available loose artwork where needed, then remove loose image files after all tracks succeed.")
         return {"status": "dry-run", "album": relative, "count": len(tracks)}
 
     if flacs:
@@ -447,9 +478,12 @@ def process_album(
             print(f"  FAILED: {source.name}: {exc}", file=sys.stderr)
 
     if failures:
+        print("  Album artwork cleanup skipped because one or more tracks failed.")
         return {"status": "failed", "album": relative, "reason": f"{len(failures)} MP3 normalisation(s) failed"}
+    removed_images = cleanup_images(album)
     genre_list = sorted(genres, key=str.casefold)
     print(f"  SUCCESS: {changed_count} changed; {unchanged_count} already normalised; audio unchanged.")
+    print(f"  Removed {len(removed_images)} loose artwork image file(s).")
     print(f"  Cover art: {cover_count}/{len(mp3s)} track(s). Genre: {'; '.join(genre_list)}")
     return {"status": "normalised", "album": relative, "count": len(mp3s),
             "changed_count": changed_count, "unchanged_count": unchanged_count,
