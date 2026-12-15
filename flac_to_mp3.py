@@ -437,6 +437,7 @@ def process_album(
     print(f"  SUCCESS: {changed_count} changed; {unchanged_count} already normalised; audio unchanged.")
     print(f"  Cover art: {cover_count}/{len(mp3s)} track(s). Genre: {'; '.join(genre_list)}")
     return {"status": "normalised", "album": relative, "count": len(mp3s),
+            "changed_count": changed_count, "unchanged_count": unchanged_count,
             "cover_count": cover_count, "genres": genre_list}
 
 
@@ -481,6 +482,8 @@ def main() -> int:
 
     converted = sum(r.get("count", 0) for r in results if r["status"] == "converted")
     normalised = sum(r.get("count", 0) for r in results if r["status"] == "normalised")
+    mp3_changed = sum(r.get("changed_count", 0) for r in results)
+    mp3_unchanged = sum(r.get("unchanged_count", 0) for r in results)
     failed = sum(1 for r in results if r["status"] == "failed")
     skipped = sum(1 for r in results if r["status"] == "skipped")
     print("\n" + "=" * 60)
@@ -488,8 +491,8 @@ def main() -> int:
         planned = sum(1 for r in results if r["status"] == "dry-run")
         print(f"Dry run complete: {planned} album(s) would be processed; {skipped} skipped.")
     else:
-        print(f"Complete: {converted} FLAC track(s) converted; {normalised} MP3 track(s) normalised.")
-        print(f"Failed albums: {failed} | Skipped albums: {skipped}")
+        print(f"Complete: {converted} FLAC track(s) converted; {mp3_changed} MP3 track(s) changed; {mp3_unchanged} already normalised.")
+        print(f"MP3 tracks processed: {normalised} | Failed albums: {failed} | Skipped albums: {skipped}")
     return 1 if failed else 0
 
 
