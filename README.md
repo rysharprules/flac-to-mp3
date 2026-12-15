@@ -3,7 +3,7 @@
 A small Python command-line utility for maintaining music metadata. It automatically detects the contents of each album folder:
 
 - **FLAC albums:** convert tracks to 320 kbps CBR MP3, normalise metadata, embed available artwork, then remove the source FLACs and loose sidecar/artwork files after every conversion in that album succeeds.
-- **MP3 albums:** normalise selected ID3 metadata in place and rename each MP3 to match its normalised track number, Artist and Title. The MP3 audio is not re-encoded or deleted.
+- **MP3 albums:** normalise selected ID3 metadata in place and rename each MP3 to match its normalised track number, Artist and Title. Existing embedded artwork is retained; loose album artwork is embedded into tracks that lack it, then loose image files are removed after every track succeeds. The MP3 audio is not re-encoded or deleted.
 
 You can point it at one album folder or an artist folder containing multiple album folders. Each album is processed independently, so an artist folder can contain a mixture of FLAC and MP3 albums.
 
@@ -26,11 +26,12 @@ You can point it at one album folder or an artist folder containing multiple alb
   - Year
   - Genre
 - Normalises feat, feat., featuring, ft and ft. to `ft.` in Artist. A `with` credit remains `with` (for example, `Cosmic Gate with Jaren`).
-- Moves trailing featured-artist credits from Title into Artist while preserving other title qualifiers such as `(Acoustic Guitar Version)` and `(Zedd Remix)`.
+- Moves trailing featured-artist credits from Title into Artist while preserving other title qualifiers such as `(Acoustic Guitar Version)` and `(Zedd Remix)`. It avoids adding a feature again when those artists are already listed in Artist.
+- Preserves multi-artist credits separated by commas or slashes rather than automatically converting them to `ft.`.
 - Keeps Album Artist separate from Artist and uses Album Artist if Artist is missing.
 - Supports a genre override across every processed album using `-g` or `--genre`.
 - For FLAC conversion, uses embedded FLAC artwork first; if none exists, it looks for an image file in the same album folder. Preferred image names are cover, folder, front, album and artwork.
-- For MP3 normalisation, retains existing embedded artwork and unrelated ID3 frames.
+- For MP3 normalisation, retains existing embedded artwork and unrelated ID3 frames. If a track has no embedded artwork, it uses the preferred loose image from the album folder; loose image files are removed only after every MP3 in the album has normalised successfully.
 - Never overwrites an existing MP3 during FLAC conversion.
 - Skips an album folder containing both FLAC and MP3 files rather than guessing what to do.
 
@@ -90,7 +91,7 @@ Each directory containing MP3 or FLAC files directly is treated as an album fold
 
 For a FLAC album, the original FLACs and loose sidecar/artwork files are removed only after every FLAC in that album has converted and passed verification. If any conversion in that album fails, all its original FLACs and sidecar/artwork files remain; any MP3s that converted successfully are kept.
 
-For an MP3 album, the utility compares the selected ID3 metadata fields with their normalised values and writes tags only when at least one managed field differs. Each track is reported as **CHANGED** (listing the metadata fields and/or filename changed) or **UNCHANGED**. The audio is not re-encoded and no files are deleted. Each MP3 is renamed to match its normalised track number, Artist and Title tags. If the intended filename is already occupied by another file, that track is left unchanged and reported as a failure. Existing artwork and unrelated ID3 frames are retained.
+For an MP3 album, the utility compares the selected ID3 metadata fields with their normalised values and writes tags only when at least one managed field differs. Each track is reported as **CHANGED** (listing the metadata fields and/or filename changed) or **UNCHANGED**. The audio is not re-encoded. Each MP3 is renamed to match its normalised track number, Artist and Title tags. If the intended filename is already occupied by another file, that track is left unchanged and reported as a failure. Existing embedded artwork and unrelated ID3 frames are retained. Where a track has no embedded artwork, a loose album image is embedded first. Loose image files are deleted only after every MP3 in the album has normalised successfully; if any track fails, image cleanup is skipped.
 
 The FLAC cleanup applies only to files directly inside that album folder, not to sibling or nested album folders. Loose image files can be embedded as artwork during FLAC conversion before cleanup.
 
