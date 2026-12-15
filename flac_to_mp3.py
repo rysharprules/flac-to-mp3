@@ -55,18 +55,30 @@ def artist_and_title(tags) -> tuple[str, str]:
     artist = normalise_artist(artist) or album_artist
     title = first_tag(tags, "title")
 
-    # Match credits such as "Song (feat. Guest)", "Song [featuring Guest]",
-    # or "Song ft. Guest" at the end of the title.
+    # Remove only the featured-artist parenthetical, preserving later title
+    # qualifiers such as (Acoustic Guitar Version) or (Zedd Remix).
     match = re.search(
-        r"\s*(?:\(|\[)?\s*(?:featuring|feat\.?|ft\.?)\s+(.+?)\s*(?:\)|\])?\s*$",
+        r"\s*[\(\[]\s*(?:featuring|feat\.?|ft\.?)\s+([^\)\]]+?)\s*[\)\]]",
         title,
         flags=re.IGNORECASE,
     )
     if match:
         featured = match.group(1).strip()
-        title = title[:match.start()].rstrip(" -–—")
+        title = (title[:match.start()] + title[match.end():]).strip()
         if featured and featured.casefold() not in artist.casefold():
             artist = f"{artist} ft. {featured}" if artist else featured
+    else:
+        # Also accept an unbracketed feature credit at the very end.
+        match = re.search(
+            r"\s+(?:featuring|feat\.?|ft\.?)\s+(.+?)\s*$",
+            title,
+            flags=re.IGNORECASE,
+        )
+        if match:
+            featured = match.group(1).strip()
+            title = title[:match.start()].rstrip(" -–—")
+            if featured and featured.casefold() not in artist.casefold():
+                artist = f"{artist} ft. {featured}" if artist else featured
 
     return normalise_artist(artist), title
 
