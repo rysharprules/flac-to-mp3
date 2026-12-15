@@ -267,7 +267,8 @@ def normalise_mp3(source: Path, genre_override: str | None = None) -> tuple[bool
     normalised_values["title"] = title
     normalised_values["tracknumber"] = track
     target = source.with_name(output_filename_from_values(normalised_values, source))
-    if target != source and target.exists():
+    same_file = target.exists() and target.samefile(source)
+    if target.exists() and not same_file:
         raise RuntimeError(f"Target filename already exists; leaving file unchanged: {target.name}")
 
     # Replace only the fields this utility manages. APIC artwork and unrelated
@@ -296,7 +297,17 @@ def normalise_mp3(source: Path, genre_override: str | None = None) -> tuple[bool
         raise RuntimeError("MP3 metadata could not be verified after saving")
 
     if target != source:
-        source.rename(target)
+        if same_file:
+            # Windows treats case-only filename changes as the same path.
+            temporary_name = source.with_name(source.name + ".renaming")
+            source.rename(temporary_name)
+            try:
+                temporary_name.rename(target)
+            except Exception:
+                temporary_name.rename(source)
+                raise
+        else:
+            source.rename(target)
 
     return bool(verified.tags.getall("APIC")), genre or "Not set", target.name
 
