@@ -56,7 +56,7 @@ You can point it at one album folder or an artist folder containing multiple alb
 
 Run from the current album or artist directory (the current directory is the default):
 
-    py C:\projects\flac-to-mp3\flac_to_mp3.py
+    py "C:\projects\flac-to-mp3\flac_to_mp3.py"
 
 Or specify a directory explicitly:
 
