@@ -6,6 +6,7 @@ import difflib
 import json
 import re
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -28,9 +29,42 @@ def folder_identity(folder: Path) -> tuple[str, str]:
 
 
 def request_json(url: str) -> dict:
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-    with urllib.request.urlopen(request, timeout=20) as response:
-        return json.loads(response.read().decode("utf-8"))
+    """Fetch JSON, retrying transient rate-limit and server/network failures."""
+    max_attempts = 4
+    retryable_statuses = {429, 500, 502, 503, 504}
+
+    for attempt in range(1, max_attempts + 1):
+        request = urllib.request.Request(
+            url,
+            headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as error:
+            if error.code not in retryable_statuses or attempt == max_attempts:
+                raise
+            retry_after = error.headers.get("Retry-After")
+            try:
+                delay = max(0.0, float(retry_after)) if retry_after else float(2 ** (attempt - 1))
+            except ValueError:
+                delay = float(2 ** (attempt - 1))
+            print(
+                f"MusicBrainz returned HTTP {error.code}; "
+                f"retrying in {delay:g}s (attempt {attempt + 1}/{max_attempts})."
+            )
+            time.sleep(delay)
+        except (urllib.error.URLError, TimeoutError) as error:
+            if attempt == max_attempts:
+                raise
+            delay = float(2 ** (attempt - 1))
+            print(
+                f"MusicBrainz request failed ({error}); "
+                f"retrying in {delay:g}s (attempt {attempt + 1}/{max_attempts})."
+            )
+            time.sleep(delay)
+
+    raise RuntimeError("MusicBrainz request failed after all retry attempts.")
 
 
 def artist_credit(credits) -> str:
