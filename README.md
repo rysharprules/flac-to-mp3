@@ -32,8 +32,10 @@ You can point it at one album folder or an artist folder containing multiple alb
 - Supports a genre override across every processed album using `-g` or `--genre`.
 - Optionally retrieves missing MP3 metadata from MusicBrainz with `--lookup`, including track order, track titles, track-level artist credits and release year.
 - Handles mixed-quality albums: MusicBrainz matching can use existing track numbers, ID3 titles or filenames, and only fills missing metadata (with a conservative upgrade from album artist to a distinct track-level credit).
-- For FLAC conversion, uses embedded FLAC artwork first; if none exists, it looks for an image file in the same album folder. Preferred image names are cover, folder, front, album and artwork.
-- For MP3 normalisation, retains existing embedded artwork and unrelated ID3 frames. If a track has no embedded artwork, it uses the preferred loose image from the album folder; loose image files are removed only after every MP3 in the album has normalised successfully.
+- Uses existing album artwork before making any online request: embedded artwork in any track is reused for tracks that lack it, and a loose image in the album folder is used where available. Preferred loose image names are cover, folder, front, album and artwork.
+- If a FLAC album has no embedded or loose artwork, searches MusicBrainz for the release, asks you to select the correct edition, and downloads only its front cover from the Cover Art Archive. The downloaded cover is embedded in converted MP3s.
+- For MP3 normalisation with `--lookup`, preserves existing embedded artwork and unrelated ID3 frames. If no embedded or loose artwork exists, it reuses the selected MusicBrainz release or asks you to select one, then downloads only its front cover from the Cover Art Archive.
+- Online artwork retrieval is a fallback, not a requirement: if no matching release or front cover is available, processing continues and reports missing artwork. Loose image files are removed only after every track in the album has normalised or converted successfully.
 - Never overwrites an existing MP3 during FLAC conversion.
 - Skips an album folder containing both FLAC and MP3 files rather than guessing what to do.
 
@@ -80,6 +82,8 @@ Look up missing metadata for an MP3 album using MusicBrainz, preview the track m
     py flac_to_mp3.py --lookup
 
 The album folder must be named `Artist - Album` (for example, `Twiztid - Freek Show`). Before making any network request, the script checks for missing embedded title, artist, album artist, album, track number or year tags. If all are present, it skips MusicBrainz entirely and continues normalisation. MusicBrainz release candidates are displayed with year, country, format and track count. Select the correct edition, review the proposed track matches, and confirm before any metadata is written. Track matching uses existing track numbers and titles where available, falling back to filenames for title-only files. MusicBrainz is not used to set or override Genre; your `-g` / `--genre` value remains authoritative, and without an override the existing genre is preserved. Unmatched tracks are reported and left untouched by the lookup. If lookup is cancelled or fails, the normalisation and artwork cleanup stages do not run. MusicBrainz requests use an identifying User-Agent and are spaced to respect its one-request-per-second limit.
+
+When artwork is missing during FLAC conversion, the script searches MusicBrainz using the album folder name (`Artist - Album`), displays matching editions and asks you to select one. It then requests only the front cover from the Cover Art Archive (500px thumbnail). During MP3 normalisation with `--lookup`, the selected MusicBrainz release is reused for artwork; if metadata was already complete and no release was selected, it performs a separate release selection only when artwork is missing. No image URLs need to be copied manually. Existing embedded or loose artwork takes precedence, and processing continues without downloaded artwork if the archive has no front cover.
 
 Preview what would be processed without changing anything (also works from the current directory):
 
