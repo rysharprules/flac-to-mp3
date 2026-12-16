@@ -92,6 +92,36 @@ def release_details(release_id: str) -> dict:
     return request_json(url)
 
 
+def select_release_for_artwork(folder: Path) -> dict | None:
+    """Find and let the user select the exact release when artwork is needed."""
+    artist, album = folder_identity(folder)
+    print(f"\\nSearching MusicBrainz for artwork release: {artist} - {album}")
+    releases = search_releases(artist, album)
+    if not releases:
+        print("No MusicBrainz releases found; album artwork cannot be retrieved automatically.")
+        return None
+    return choose_release(folder, releases)
+
+
+def download_front_cover(release_id: str) -> tuple[bytes, str] | None:
+    """Download only the Cover Art Archive front cover for a MusicBrainz release."""
+    url = f"https://coverartarchive.org/release/{release_id}/front-500"
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            data = response.read()
+            mime = response.headers.get_content_type()
+            if not mime.startswith("image/") or not data:
+                print("Cover Art Archive did not return a usable image.")
+                return None
+            return data, mime
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            print("No front cover is available in the Cover Art Archive for this release.")
+            return None
+        raise
+
+
 def clean_title(value: str) -> str:
     value = re.sub(r"^\s*\d{1,3}(?:[-.]\d+)?\s+", "", value)
     value = re.sub(r"\s+", " ", value).strip()
@@ -241,7 +271,7 @@ def apply_release_metadata(matches: list[tuple[dict, dict, str]]) -> tuple[int, 
     return changed, processed
 
 
-def lookup_album(folder: Path, mp3_paths: list[Path]) -> bool:
+def lookup_album(folder: Path, mp3_paths: list[Path]) -> tuple[bool, str | None]:
     # Only contact MusicBrainz when managed ID3 fields are genuinely absent.
     # A filename supplies a title candidate, but is not an embedded title tag.
     files = [read_file_identity(path) for path in mp3_paths]
@@ -258,7 +288,7 @@ def lookup_album(folder: Path, mp3_paths: list[Path]) -> bool:
     if not missing:
         print("\nAll MP3 tracks already have title, artist, album artist, album, track number and year.")
         print("Skipping MusicBrainz lookup; no API request made.")
-        return True
+        return True, None
 
     print(f"\nMusicBrainz lookup needed: {len(missing)} of {len(files)} track(s) have missing metadata.")
     for info, absent in missing:
@@ -269,11 +299,11 @@ def lookup_album(folder: Path, mp3_paths: list[Path]) -> bool:
     releases = search_releases(artist, album)
     if not releases:
         print("No MusicBrainz releases found. Use manual tagging for this album.")
-        return False
+        return False, None
     selected = choose_release(folder, releases)
     if selected is None:
         print("Lookup cancelled; no files changed.")
-        return False
+        return False, None
 
     # Respect MusicBrainz' one-request-per-second limit.
     time.sleep(1.1)
@@ -281,7 +311,7 @@ def lookup_album(folder: Path, mp3_paths: list[Path]) -> bool:
     tracks = flatten_tracks(details)
     if not tracks:
         print("The selected release has no usable tracklist. No files changed.")
-        return False
+        return False, None
 
     matches, unmatched = match_tracks(files, tracks)
     print(f"\nTrack matching preview: {len(matches)} matched, {len(unmatched)} unmatched.")
@@ -295,8 +325,8 @@ def lookup_album(folder: Path, mp3_paths: list[Path]) -> bool:
     answer = input("\nApply missing metadata to matched tracks? [y/N]: ").strip().casefold()
     if answer not in {"y", "yes"}:
         print("Lookup preview declined; no files changed.")
-        return False
+        return False, None
 
     changed, _ = apply_release_metadata(matches)
     print(f"MusicBrainz filled missing metadata on {changed} track(s).")
-    return True
+    return True, selected["id"]
