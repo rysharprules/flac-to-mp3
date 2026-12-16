@@ -208,6 +208,28 @@ def apply_release_metadata(matches: list[tuple[dict, dict, str]]) -> tuple[int, 
 
 
 def lookup_album(folder: Path, mp3_paths: list[Path]) -> bool:
+    # Only contact MusicBrainz when managed ID3 fields are genuinely absent.
+    # A filename supplies a title candidate, but is not an embedded title tag.
+    files = [read_file_identity(path) for path in mp3_paths]
+    required = ("TIT2", "TPE1", "TPE2", "TALB", "TRCK", "TDRC")
+    missing = []
+    for info in files:
+        absent = []
+        for frame_id in required:
+            frame = info["tags"].get(frame_id)
+            if not frame or not getattr(frame, "text", []) or not str(frame.text[0]).strip():
+                absent.append(frame_id)
+        if absent:
+            missing.append((info, absent))
+    if not missing:
+        print("\\nAll MP3 tracks already have title, artist, album artist, album, track number and year.")
+        print("Skipping MusicBrainz lookup; no API request made.")
+        return True
+
+    print(f"\\nMusicBrainz lookup needed: {len(missing)} of {len(files)} track(s) have missing metadata.")
+    for info, absent in missing:
+        print(f"  MISSING {', '.join(absent)}: {info['path'].name}")
+
     artist, album = folder_identity(folder)
     print(f"\nSearching MusicBrainz for: {artist} - {album}")
     releases = search_releases(artist, album)
@@ -227,7 +249,6 @@ def lookup_album(folder: Path, mp3_paths: list[Path]) -> bool:
         print("The selected release has no usable tracklist. No files changed.")
         return False
 
-    files = [read_file_identity(path) for path in mp3_paths]
     matches, unmatched = match_tracks(files, tracks)
     print(f"\nTrack matching preview: {len(matches)} matched, {len(unmatched)} unmatched.")
     for info, track, confidence in matches:
