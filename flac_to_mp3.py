@@ -14,7 +14,7 @@ from mutagen.flac import FLAC
 from mutagen.id3 import APIC, TALB, TCON, TIT2, TPE1, TPE2, TRCK, TDRC, ID3
 from mutagen.mp3 import MP3
 
-from musicbrainz_lookup import lookup_album
+from musicbrainz_lookup import download_front_cover, lookup_album, select_release_for_artwork
 
 AUDIO_BITRATE = "320k"
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
@@ -120,7 +120,7 @@ def find_external_cover(directory: Path) -> Path | None:
     return sorted(candidates, key=rank)[0]
 
 
-def get_cover(audio: FLAC, directory: Path):
+def get_cover(audio: FLAC, directory: Path, fallback_cover: tuple[bytes, str] | None = None):
     if audio.pictures:
         picture = audio.pictures[0]
         return picture.data, picture.mime or "image/jpeg"
@@ -133,7 +133,7 @@ def get_cover(audio: FLAC, directory: Path):
             ".tif": "image/tiff", ".tiff": "image/tiff",
         }
         return external.read_bytes(), mime_by_ext.get(external.suffix.lower(), "application/octet-stream")
-    return None
+    return fallback_cover
 
 
 
@@ -168,7 +168,7 @@ def output_filename_from_values(values, source: Path) -> str:
 def output_filename(audio: FLAC, source: Path) -> str:
     return output_filename_from_values(audio.tags or {}, source)
 
-def write_metadata(destination: Path, audio: FLAC, genre_override: str | None = None) -> bool:
+def write_metadata(destination: Path, audio: FLAC, genre_override: str | None = None, fallback_cover: tuple[bytes, str] | None = None) -> bool:
     tags = ID3()
     source_tags = audio.tags or {}
 
@@ -196,7 +196,7 @@ def write_metadata(destination: Path, audio: FLAC, genre_override: str | None = 
     if genre:
         tags.add(TCON(encoding=3, text=genre))
 
-    cover = get_cover(audio, destination.parent)
+    cover = get_cover(audio, destination.parent, fallback_cover)
     if cover:
         data, mime = cover
         tags.add(APIC(encoding=3, mime=mime, type=3, desc="Cover", data=data))
@@ -205,7 +205,7 @@ def write_metadata(destination: Path, audio: FLAC, genre_override: str | None = 
     return cover is not None
 
 
-def convert_one(source: Path, ffmpeg: str, genre_override: str | None = None) -> tuple[Path, bool, str]:
+def convert_one(source: Path, ffmpeg: str, genre_override: str | None = None, fallback_cover: tuple[bytes, str] | None = None) -> tuple[Path, bool, str]:
     audio = FLAC(source)
     if audio.info.length <= 0:
         raise RuntimeError("FLAC has no readable audio duration")
@@ -226,7 +226,7 @@ def convert_one(source: Path, ffmpeg: str, genre_override: str | None = None) ->
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or "FFmpeg conversion failed")
 
-        cover_available = write_metadata(temporary, audio, genre_override)
+        cover_available = write_metadata(temporary, audio, genre_override, fallback_cover)
         converted = MP3(temporary, ID3=ID3)
         if not converted.info or converted.info.length <= 0:
             raise RuntimeError("Converted MP3 failed audio verification")
@@ -254,7 +254,7 @@ def id3_text(tags: ID3, frame_id: str, separator: str = " ") -> str:
     return separator.join(str(value).strip() for value in values if str(value).strip())
 
 
-def normalise_mp3(source: Path, genre_override: str | None = None) -> tuple[bool, str, str, list[str]]:
+def normalise_mp3(source: Path, genre_override: str | None = None, fallback_cover: tuple[bytes, str] | None = None) -> tuple[bool, str, str, list[str]]:
     """Normalise selected ID3 fields and rename the MP3 to match its tags."""
     audio = MP3(source, ID3=ID3)
     if not audio.info or audio.info.length <= 0:
@@ -327,6 +327,10 @@ def normalise_mp3(source: Path, genre_override: str | None = None) -> tuple[bool
                 desc="Cover",
                 data=external_cover.read_bytes(),
             ))
+            changed_fields.append("Artwork")
+        elif fallback_cover:
+            data, mime = fallback_cover
+            tags.add(APIC(encoding=3, mime=mime, type=3, desc="Cover", data=data))
             changed_fields.append("Artwork")
 
     if changed_fields:
@@ -432,11 +436,26 @@ def process_album(
     if flacs:
         if not ffmpeg:
             return {"status": "failed", "album": relative, "reason": "FFmpeg not found"}
+
+        # Only search MusicBrainz when no FLAC contains embedded artwork and
+        # the album folder has no loose image to use as its front cover.
+        fallback_cover = None
+        has_embedded_cover = any(FLAC(path).pictures for path in flacs)
+        has_loose_cover = find_external_cover(album) is not None
+        if not has_embedded_cover and not has_loose_cover:
+            try:
+                selected_release = select_release_for_artwork(album)
+                if selected_release:
+                    fallback_cover = download_front_cover(selected_release["id"])
+            except Exception as exc:
+                print(f"  Artwork lookup unavailable: {exc}")
+                print("  Continuing conversion without downloaded artwork.")
+
         converted = []
         failures = []
         for source in flacs:
             try:
-                output, cover, genre = convert_one(source, ffmpeg, genre_override)
+                output, cover, genre = convert_one(source, ffmpeg, genre_override, fallback_cover)
                 converted.append((source, output, cover, genre))
                 print(f"  Created: {output.name} | Cover art: {cover} | Genre: {genre}")
             except Exception as exc:
@@ -457,15 +476,34 @@ def process_album(
         return {"status": "converted", "album": relative, "count": len(converted),
                 "cover_count": cover_count, "genres": genres}
 
+    selected_release_id = None
     if lookup:
         try:
-            lookup_applied = lookup_album(album, mp3s)
+            lookup_applied, selected_release_id = lookup_album(album, mp3s)
         except Exception as exc:
             print(f"  MusicBrainz lookup failed: {exc}", file=sys.stderr)
             return {"status": "failed", "album": relative, "reason": f"MusicBrainz lookup failed: {exc}"}
         if not lookup_applied:
             print("  Lookup was not applied. No normalisation or cleanup performed.")
             return {"status": "lookup-cancelled", "album": relative}
+
+    fallback_cover = None
+    if lookup:
+        has_embedded_cover = any(
+            (audio := MP3(path, ID3=ID3)).tags and audio.tags.getall("APIC")
+            for path in mp3s
+        )
+        has_loose_cover = find_external_cover(album) is not None
+        if not has_embedded_cover and not has_loose_cover:
+            try:
+                if not selected_release_id:
+                    selected_release = select_release_for_artwork(album)
+                    selected_release_id = selected_release["id"] if selected_release else None
+                if selected_release_id:
+                    fallback_cover = download_front_cover(selected_release_id)
+            except Exception as exc:
+                print(f"  Artwork lookup unavailable: {exc}")
+                print("  Continuing normalisation without downloaded artwork.")
 
     failures = []
     cover_count = 0
@@ -474,7 +512,7 @@ def process_album(
     genres = set()
     for source in mp3s:
         try:
-            cover, genre, final_name, changed_fields = normalise_mp3(source, genre_override)
+            cover, genre, final_name, changed_fields = normalise_mp3(source, genre_override, fallback_cover)
             cover_count += int(cover)
             genres.add(genre)
             changes = list(changed_fields)
