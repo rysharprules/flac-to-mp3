@@ -466,7 +466,7 @@ def process_album(
             genres.add(genre)
             changes = list(changed_fields)
             if final_name != source.name:
-                changes.append(f"Filename → {final_name}")
+                changes.append(f"Filename -> {final_name}")
             if changes:
                 changed_count += 1
                 print(f"  CHANGED: {source.name} | {', '.join(changes)}")
@@ -491,7 +491,16 @@ def process_album(
 
 
 
+def configure_console() -> None:
+    """Prevent unsupported terminal characters from aborting file processing."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure:
+            reconfigure(errors="replace")
+
+
 def main() -> int:
+    configure_console()
     parser = argparse.ArgumentParser(
         description="Convert FLAC albums and normalise MP3 metadata and filenames."
     )
