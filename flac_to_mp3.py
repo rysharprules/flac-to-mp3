@@ -440,9 +440,14 @@ def process_album(
         # Only search MusicBrainz when no FLAC contains embedded artwork and
         # the album folder has no loose image to use as its front cover.
         fallback_cover = None
-        has_embedded_cover = any(FLAC(path).pictures for path in flacs)
+        for path in flacs:
+            pictures = FLAC(path).pictures
+            if pictures:
+                picture = pictures[0]
+                fallback_cover = (picture.data, picture.mime or "image/jpeg")
+                break
         has_loose_cover = find_external_cover(album) is not None
-        if not has_embedded_cover and not has_loose_cover:
+        if fallback_cover is None and not has_loose_cover:
             try:
                 selected_release = select_release_for_artwork(album)
                 if selected_release:
@@ -489,12 +494,14 @@ def process_album(
 
     fallback_cover = None
     if lookup:
-        has_embedded_cover = any(
-            (audio := MP3(path, ID3=ID3)).tags and audio.tags.getall("APIC")
-            for path in mp3s
-        )
+        for path in mp3s:
+            audio = MP3(path, ID3=ID3)
+            pictures = audio.tags.getall("APIC") if audio.tags else []
+            if pictures:
+                fallback_cover = (pictures[0].data, pictures[0].mime or "image/jpeg")
+                break
         has_loose_cover = find_external_cover(album) is not None
-        if not has_embedded_cover and not has_loose_cover:
+        if fallback_cover is None and not has_loose_cover:
             try:
                 if not selected_release_id:
                     selected_release = select_release_for_artwork(album)
