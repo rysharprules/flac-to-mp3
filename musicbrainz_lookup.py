@@ -256,11 +256,11 @@ def lookup_album(folder: Path, mp3_paths: list[Path]) -> bool:
         if absent:
             missing.append((info, absent))
     if not missing:
-        print("\\nAll MP3 tracks already have title, artist, album artist, album, track number and year.")
+        print("\nAll MP3 tracks already have title, artist, album artist, album, track number and year.")
         print("Skipping MusicBrainz lookup; no API request made.")
         return True
 
-    print(f"\\nMusicBrainz lookup needed: {len(missing)} of {len(files)} track(s) have missing metadata.")
+    print(f"\nMusicBrainz lookup needed: {len(missing)} of {len(files)} track(s) have missing metadata.")
     for info, absent in missing:
         print(f"  MISSING {', '.join(absent)}: {info['path'].name}")
 
