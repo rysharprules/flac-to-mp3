@@ -517,11 +517,28 @@ def process_album(
     changed_count = 0
     unchanged_count = 0
     genres = set()
+    completeness = {"Title": 0, "Artist": 0, "Album Artist": 0, "Album": 0, "Track": 0, "Year": 0, "Genre": 0, "Artwork": 0}
     for source in mp3s:
         try:
             cover, genre, final_name, changed_fields = normalise_mp3(source, genre_override, fallback_cover)
             cover_count += int(cover)
             genres.add(genre)
+            final_path = source.with_name(final_name)
+            verified = MP3(final_path, ID3=ID3)
+            verified_tags = verified.tags or ID3()
+            required_frames = {
+                "Title": "TIT2", "Artist": "TPE1", "Album Artist": "TPE2",
+                "Album": "TALB", "Track": "TRCK", "Year": "TDRC", "Genre": "TCON",
+            }
+            missing_fields = [
+                label for label, frame_id in required_frames.items()
+                if not id3_text(verified_tags, frame_id)
+            ]
+            for label, frame_id in required_frames.items():
+                if id3_text(verified_tags, frame_id):
+                    completeness[label] += 1
+            if verified_tags.getall("APIC"):
+                completeness["Artwork"] += 1
             changes = list(changed_fields)
             if final_name != source.name:
                 changes.append(f"Filename -> {final_name}")
@@ -531,6 +548,8 @@ def process_album(
             else:
                 unchanged_count += 1
                 print(f"  UNCHANGED: {source.name}")
+            if missing_fields:
+                print(f"    METADATA INCOMPLETE: missing {', '.join(missing_fields)}")
         except Exception as exc:
             failures.append((source, str(exc)))
             print(f"  FAILED: {source.name}: {exc}", file=sys.stderr)
@@ -543,9 +562,20 @@ def process_album(
     print(f"  SUCCESS: {changed_count} changed; {unchanged_count} already normalised; audio unchanged.")
     print(f"  Removed {len(removed_images)} loose artwork image file(s).")
     print(f"  Cover art: {cover_count}/{len(mp3s)} track(s). Genre: {'; '.join(genre_list)}")
+    print("  Metadata completeness: " + "; ".join(
+        f"{field} {count}/{len(mp3s)}" for field, count in completeness.items()
+    ))
+    complete_count = sum(
+        1 for path in album.iterdir()
+        if path.is_file() and path.suffix.lower() == ".mp3"
+        and (lambda tags: all(id3_text(tags, frame) for frame in ("TIT2", "TPE1", "TPE2", "TALB", "TRCK", "TDRC", "TCON")) and bool(tags.getall("APIC")))(
+            (MP3(path, ID3=ID3).tags or ID3())
+        )
+    )
+    print(f"  Fully normalised: {complete_count}/{len(mp3s)} track(s) have all managed tags and artwork.")
     return {"status": "normalised", "album": relative, "count": len(mp3s),
             "changed_count": changed_count, "unchanged_count": unchanged_count,
-            "cover_count": cover_count, "genres": genre_list}
+            "cover_count": cover_count, "complete_count": complete_count, "genres": genre_list}
 
 
 
