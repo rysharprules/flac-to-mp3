@@ -30,6 +30,8 @@ You can point it at one album folder or an artist folder containing multiple alb
 - Preserves multi-artist credits separated by commas or slashes rather than automatically converting them to `ft.`.
 - Keeps Album Artist separate from Artist and uses Album Artist if Artist is missing.
 - Supports a genre override across every processed album using `-g` or `--genre`.
+- Optionally retrieves missing MP3 metadata from MusicBrainz with `--lookup`, including track order, track titles, track-level artist credits and release year.
+- Handles mixed-quality albums: MusicBrainz matching can use existing track numbers, ID3 titles or filenames, and only fills missing metadata (with a conservative upgrade from album artist to a distinct track-level credit).
 - For FLAC conversion, uses embedded FLAC artwork first; if none exists, it looks for an image file in the same album folder. Preferred image names are cover, folder, front, album and artwork.
 - For MP3 normalisation, retains existing embedded artwork and unrelated ID3 frames. If a track has no embedded artwork, it uses the preferred loose image from the album folder; loose image files are removed only after every MP3 in the album has normalised successfully.
 - Never overwrites an existing MP3 during FLAC conversion.
@@ -73,6 +75,12 @@ Override the genre for every processed track:
     py flac_to_mp3.py "D:\Music\Cosmic Gate" -g Electronic
     py flac_to_mp3.py "D:\Music\Cosmic Gate" --genre Electronic
 
+Look up missing metadata for an MP3 album using MusicBrainz, preview the track matches, confirm the selected release, then normalise:
+
+    py flac_to_mp3.py --lookup
+
+The album folder must be named `Artist - Album` (for example, `Twiztid - Freek Show`). MusicBrainz release candidates are displayed with year, country, format and track count. Select the correct edition, review the proposed track matches, and confirm before any metadata is written. Track matching uses existing track numbers and titles where available, falling back to filenames for title-only files. Unmatched tracks are reported and left untouched by the lookup. If lookup is cancelled or fails, the normalisation and artwork cleanup stages do not run. MusicBrainz requests use an identifying User-Agent and are spaced to respect its one-request-per-second limit.
+
 Preview what would be processed without changing anything (also works from the current directory):
 
     py flac_to_mp3.py "D:\Music\Cosmic Gate" --dry-run
@@ -101,7 +109,7 @@ The FLAC cleanup applies only to files directly inside that album folder, not to
 
 FLAC Vorbis comments and MP3 ID3 tags use different formats. The utility deliberately manages the fields listed above. Track values such as `1/12` are stored as `01`; the total track count is removed. The Artist field is normalised; Album Artist is not changed. For converted FLACs, output filenames are built from track number, Artist (falling back to Album Artist if Artist is missing), and cleaned Title. Characters that Windows does not allow in filenames are replaced with underscores.
 
-The utility does not look up missing metadata online or invent featured artists.
+Online lookup is optional and uses MusicBrainz as the primary source. It does not invent featured artists: track-level credits come from the selected MusicBrainz release. If no suitable release or confident track match is available, use manual tagging and run normalisation without `--lookup`.
 
 ## License
 
