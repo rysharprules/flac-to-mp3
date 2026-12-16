@@ -14,6 +14,8 @@ from mutagen.flac import FLAC
 from mutagen.id3 import APIC, TALB, TCON, TIT2, TPE1, TPE2, TRCK, TDRC, ID3
 from mutagen.mp3 import MP3
 
+from musicbrainz_lookup import lookup_album
+
 AUDIO_BITRATE = "320k"
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
 SIDECAR_EXTENSIONS = {".cue", ".nfo", ".info", ".m3u", ".m3u8"}
@@ -402,6 +404,7 @@ def process_album(
     ffmpeg: str | None,
     genre_override: str | None,
     dry_run: bool,
+    lookup: bool = False,
 ) -> dict:
     flacs = sorted(p for p in album.iterdir() if p.is_file() and p.suffix.lower() == ".flac")
     mp3s = sorted(p for p in album.iterdir() if p.is_file() and p.suffix.lower() == ".mp3")
@@ -453,6 +456,16 @@ def process_album(
         print(f"  Cover art: {cover_count}/{len(converted)} track(s). Genre: {'; '.join(genres)}")
         return {"status": "converted", "album": relative, "count": len(converted),
                 "cover_count": cover_count, "genres": genres}
+
+    if lookup:
+        try:
+            lookup_applied = lookup_album(album, mp3s)
+        except Exception as exc:
+            print(f"  MusicBrainz lookup failed: {exc}", file=sys.stderr)
+            return {"status": "failed", "album": relative, "reason": f"MusicBrainz lookup failed: {exc}"}
+        if not lookup_applied:
+            print("  Lookup was not applied. No normalisation or cleanup performed.")
+            return {"status": "lookup-cancelled", "album": relative}
 
     failures = []
     cover_count = 0
@@ -507,6 +520,7 @@ def main() -> int:
     parser.add_argument("directory", nargs="?", type=Path, default=Path.cwd(), help="Album or artist directory (defaults to the current directory)")
     parser.add_argument("-g", "--genre", help="Override the genre tag for every processed track")
     parser.add_argument("--dry-run", action="store_true", help="Preview album detection and planned actions without changing files")
+    parser.add_argument("--lookup", action="store_true", help="Look up missing MP3 metadata from MusicBrainz, preview matches, then normalise")
     args = parser.parse_args()
 
     root = args.directory.expanduser().resolve()
@@ -533,10 +547,12 @@ def main() -> int:
         print(f"Genre override: {args.genre}")
     if args.dry_run:
         print("DRY RUN — no files will be modified or deleted.")
+    if args.lookup:
+        print("MusicBrainz lookup enabled for MP3 album folders.")
 
     results = []
     for album in albums:
-        results.append(process_album(album, root, ffmpeg, args.genre, args.dry_run))
+        results.append(process_album(album, root, ffmpeg, args.genre, args.dry_run, args.lookup))
 
     converted = sum(r.get("count", 0) for r in results if r["status"] == "converted")
     normalised = sum(r.get("count", 0) for r in results if r["status"] == "normalised")
