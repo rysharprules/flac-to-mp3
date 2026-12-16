@@ -128,7 +128,7 @@ def clean_title(value: str) -> str:
     return re.sub(r"[\W_]+", "", value.casefold(), flags=re.UNICODE)
 
 
-def read_file_identity(path: Path) -> dict:
+def read_file_identity(path: Path, album_artist: str = "") -> dict:
     audio = MP3(path, ID3=ID3)
     tags = audio.tags or ID3()
     def frame(frame_id: str) -> str:
@@ -139,9 +139,19 @@ def read_file_identity(path: Path) -> dict:
         return str(values[0]).strip() if values else ""
     filename_title = path.stem
     filename_title = re.sub(r"^\s*\d{1,3}(?:[-.]\d+)?\s+", "", filename_title)
-    # Strip a leading "Artist - " portion when present.
-    if " - " in filename_title:
-        filename_title = filename_title.split(" - ", 1)[1]
+    # Strip an artist prefix only when it is genuinely at the start. Do not
+    # split on hyphens inside titles such as "Clowns vs Nazis - Rosu".
+    if album_artist and filename_title.casefold().startswith(album_artist.casefold() + " - "):
+        filename_title = filename_title[len(album_artist) + 3:].strip()
+    # Some libraries use "Title by Artist (source/genre notes)" filenames.
+    # Remove that trailing credit only when it plausibly names this album artist.
+    credit = re.search(r"\s+by\s+(.+)$", filename_title, flags=re.IGNORECASE)
+    if credit:
+        credited = re.sub(r"\s*\([^)]*\)\s*$", "", credit.group(1)).strip()
+        if (album_artist and album_artist.casefold() in credited.casefold()) or (
+            album_artist and difflib.SequenceMatcher(None, clean_title(album_artist), clean_title(credited)).ratio() >= 0.78
+        ):
+            filename_title = filename_title[:credit.start()].strip()
     title = frame("TIT2") or filename_title
     return {
         "path": path,
@@ -194,8 +204,10 @@ def choose_release(folder: Path, releases: list[dict]) -> dict | None:
         print("Please enter one of the listed numbers, or 0 to cancel.")
 
 
-def match_tracks(files: list[dict], tracks: list[dict]) -> tuple[list[tuple[dict, dict, str]], list[dict]]:
+def match_tracks(files: list[dict], tracks: list[dict]) -> tuple[list[tuple[dict, dict, str]], list[tuple[dict, dict, float]], list[dict]]:
+    """Return confident matches, reviewable suggestions, and unmatched files."""
     matches = []
+    suggestions = []
     unmatched = []
     used = set()
     for file_info in files:
@@ -216,17 +228,19 @@ def match_tracks(files: list[dict], tracks: list[dict]) -> tuple[list[tuple[dict
         best = ranked[0]
         second_score = ranked[1][0] if len(ranked) > 1 else 0
         if best[1] == 1.0 and (best[0] - second_score >= 0.01 or len(ranked) == 1):
-            confidence = "exact title"
+            used.add(best[2])
+            matches.append((file_info, best[3], "exact title"))
         elif best[1] >= 0.92 and best[0] - second_score >= 0.08:
-            confidence = "close title"
+            used.add(best[2])
+            matches.append((file_info, best[3], "close title"))
         elif not file_info["title"] and best[4]:
-            confidence = "track number"
+            used.add(best[2])
+            matches.append((file_info, best[3], "track number"))
+        elif best[1] >= 0.55 and best[0] - second_score >= 0.04:
+            suggestions.append((file_info, best[3], best[1]))
         else:
             unmatched.append(file_info)
-            continue
-        used.add(best[2])
-        matches.append((file_info, best[3], confidence))
-    return matches, unmatched
+    return matches, suggestions, unmatched
 
 
 def apply_release_metadata(matches: list[tuple[dict, dict, str]]) -> tuple[int, list[Path]]:
@@ -274,7 +288,8 @@ def apply_release_metadata(matches: list[tuple[dict, dict, str]]) -> tuple[int, 
 def lookup_album(folder: Path, mp3_paths: list[Path]) -> tuple[bool, str | None]:
     # Only contact MusicBrainz when managed ID3 fields are genuinely absent.
     # A filename supplies a title candidate, but is not an embedded title tag.
-    files = [read_file_identity(path) for path in mp3_paths]
+    artist, album = folder_identity(folder)
+    files = [read_file_identity(path, artist) for path in mp3_paths]
     required = ("TIT2", "TPE1", "TPE2", "TALB", "TRCK", "TDRC")
     missing = []
     for info in files:
@@ -294,7 +309,6 @@ def lookup_album(folder: Path, mp3_paths: list[Path]) -> tuple[bool, str | None]
     for info, absent in missing:
         print(f"  MISSING {', '.join(absent)}: {info['path'].name}")
 
-    artist, album = folder_identity(folder)
     print(f"\nSearching MusicBrainz for: {artist} - {album}")
     releases = search_releases(artist, album)
     if not releases:
@@ -313,20 +327,35 @@ def lookup_album(folder: Path, mp3_paths: list[Path]) -> tuple[bool, str | None]
         print("The selected release has no usable tracklist. No files changed.")
         return False, None
 
-    matches, unmatched = match_tracks(files, tracks)
-    print(f"\nTrack matching preview: {len(matches)} matched, {len(unmatched)} unmatched.")
+    matches, suggestions, unmatched = match_tracks(files, tracks)
+    print(f"\nTrack matching preview: {len(matches)} confident match(es), {len(suggestions)} suggestion(s), {len(unmatched)} unmatched.")
     for info, track, confidence in matches:
-        existing = info["title"]
-        print(f"  {track['number']:>2}. {track['title']} | {track['artist']}  <- {info['path'].name} [{confidence}]")
+        print(f"  {track['number']:>2}. {track['title']} | {track['artist']} <- {info['path'].name} [{confidence}]")
+    accepted_suggestions = []
+    reserved_tracks = {track["number"] + "|" + clean_title(track["title"]) for _, track, _ in matches}
+    for info, track, score in suggestions:
+        key = track["number"] + "|" + clean_title(track["title"])
+        if key in reserved_tracks:
+            unmatched.append(info)
+            continue
+        print(f"  SUGGESTED: {track['number']:>2}. {track['title']} | {track['artist']} <- {info['path'].name} [similarity {score:.0%}]")
+        answer = input("    Accept this match? [y/N]: ").strip().casefold()
+        if answer in {"y", "yes"}:
+            accepted_suggestions.append((info, track, "user-approved suggestion"))
+            reserved_tracks.add(key)
+        else:
+            unmatched.append(info)
     for info in unmatched:
         print(f"  UNMATCHED: {info['path'].name} (candidate title: {info['title']})")
-    if len(matches) < len(mp3_paths):
-        print("Unmatched files will be left untouched by MusicBrainz; normalisation can still process them.")
-    answer = input("\nApply missing metadata to matched tracks? [y/N]: ").strip().casefold()
-    if answer not in {"y", "yes"}:
-        print("Lookup preview declined; no files changed.")
-        return False, None
+    if len(matches) + len(accepted_suggestions) < len(mp3_paths):
+        print("Unmatched files will not receive MusicBrainz metadata; normalisation can still process them.")
+    if matches or accepted_suggestions:
+        answer = input("\nApply missing metadata to confident and approved matches? [y/N]: ").strip().casefold()
+        if answer not in {"y", "yes"}:
+            print("Lookup preview declined; no files changed.")
+            return False, None
 
+    matches.extend(accepted_suggestions)
     changed, _ = apply_release_metadata(matches)
     print(f"MusicBrainz filled missing metadata on {changed} track(s).")
     return True, selected["id"]
