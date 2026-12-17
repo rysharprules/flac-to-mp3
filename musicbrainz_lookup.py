@@ -143,6 +143,17 @@ def read_file_identity(path: Path, album_artist: str = "") -> dict:
     # split on hyphens inside titles such as "Clowns vs Nazis - Rosu".
     if album_artist and filename_title.casefold().startswith(album_artist.casefold() + " - "):
         filename_title = filename_title[len(album_artist) + 3:].strip()
+    # Strip common video-source labels from filename-derived title candidates.
+    # These describe the upload, not the song, and otherwise prevent exact
+    # MusicBrainz matches (e.g. "Alchemy (Official Lyric Video)").
+    filename_title = re.sub(
+        r"\s*[\(\[]\s*(?:official\s+)?"
+        r"(?:music\s+video|lyric\s+video|audio(?:\s+only)?|visuali[sz]er)"
+        r"\s*[\)\]]\s*$",
+        "",
+        filename_title,
+        flags=re.IGNORECASE,
+    ).strip()
     # Some libraries use "Title by Artist (source/genre notes)" filenames.
     # Remove that trailing credit only when it plausibly names this album artist.
     credit = re.search(r"\s+by\s+(.+)$", filename_title, flags=re.IGNORECASE)
