@@ -128,6 +128,41 @@ def clean_title(value: str) -> str:
     return re.sub(r"[\W_]+", "", value.casefold(), flags=re.UNICODE)
 
 
+def clean_upload_suffixes(value: str) -> str:
+    """Remove YouTube channel labels and upload annotations from a filename title."""
+    # YouTube downloads commonly append the channel after a separator. The
+    # separator may be a pipe, full-width pipe, or a replacement '?' caused
+    # by terminal/encoding mismatch (e.g. "... (Official Music Video) ? BVTV Music").
+    value = re.sub(
+        r"\s*(?:[|｜¦]\s*|\s+\?\s+|\s+-\s+)BVTV\s+Music\s*$",
+        "",
+        value,
+        flags=re.IGNORECASE,
+    ).strip()
+
+    # Strip common upload/source labels after removing the channel suffix.
+    value = re.sub(
+        r"\s*[\(\[]\s*(?:official\s+)?"
+        r"(?:music\s+video|video|lyric\s+video|audio(?:\s+only)?|visuali[sz]er)"
+        r"\s*[\)\]]\s*$",
+        "",
+        value,
+        flags=re.IGNORECASE,
+    ).strip()
+    value = re.sub(
+        r"\s*[\[\(]\s*chapter\s+\d+\s*[\]\)]\s*$",
+        "",
+        value,
+        flags=re.IGNORECASE,
+    ).strip()
+
+    # Video titles often quote the actual song title: 'Buzzsaw' (Official Music Video).
+    quoted = re.match(r"""^\s*(?:"(.*)"|'(.*)'|“(.*)”|‘(.*)’)\s*$""", value)
+    if quoted:
+        value = next(group for group in quoted.groups() if group is not None).strip()
+    return value
+
+
 def read_file_identity(path: Path, album_artist: str = "") -> dict:
     audio = MP3(path, ID3=ID3)
     tags = audio.tags or ID3()
@@ -148,22 +183,7 @@ def read_file_identity(path: Path, album_artist: str = "") -> dict:
         if clean_title(album_artist) in clean_title(prefix):
             filename_title = remainder.strip()
 
-    # Strip common upload/source labels and chapter markers. These are not
-    # part of the song title (e.g. "[Chapter 5]", "(Official Lyric Video)").
-    filename_title = re.sub(
-        r"\s*[\(\[]\s*(?:official\s+)?"
-        r"(?:music\s+video|lyric\s+video|audio(?:\s+only)?|visuali[sz]er)"
-        r"\s*[\)\]]\s*$",
-        "",
-        filename_title,
-        flags=re.IGNORECASE,
-    ).strip()
-    filename_title = re.sub(
-        r"\s*[\[\(]\s*chapter\s+\d+\s*[\]\)]\s*$",
-        "",
-        filename_title,
-        flags=re.IGNORECASE,
-    ).strip()
+    filename_title = clean_upload_suffixes(filename_title)
 
     # Remove a trailing artist credit when the filename is "Title - Artist(s)".
     # This is deliberately conditional on the album artist being present.
