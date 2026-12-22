@@ -139,13 +139,17 @@ def read_file_identity(path: Path, album_artist: str = "") -> dict:
         return str(values[0]).strip() if values else ""
     filename_title = path.stem
     filename_title = re.sub(r"^\s*\d{1,3}(?:[-.]\d+)?\s+", "", filename_title)
-    # Strip an artist prefix only when it is genuinely at the start. Do not
-    # split on hyphens inside titles such as "Clowns vs Nazis - Rosu".
-    if album_artist and filename_title.casefold().startswith(album_artist.casefold() + " - "):
-        filename_title = filename_title[len(album_artist) + 3:].strip()
-    # Strip common video-source labels from filename-derived title candidates.
-    # These describe the upload, not the song, and otherwise prevent exact
-    # MusicBrainz matches (e.g. "Alchemy (Official Lyric Video)").
+
+    # Remove a leading artist credit, including collaborations such as
+    # "TheFatRat x RIELL - Title" and "TheFatRat & Cecilia Gault - Title".
+    # Only do this when the first segment actually contains the album artist.
+    if " - " in filename_title and album_artist:
+        prefix, remainder = filename_title.split(" - ", 1)
+        if clean_title(album_artist) in clean_title(prefix):
+            filename_title = remainder.strip()
+
+    # Strip common upload/source labels and chapter markers. These are not
+    # part of the song title (e.g. "[Chapter 5]", "(Official Lyric Video)").
     filename_title = re.sub(
         r"\s*[\(\[]\s*(?:official\s+)?"
         r"(?:music\s+video|lyric\s+video|audio(?:\s+only)?|visuali[sz]er)"
@@ -154,14 +158,35 @@ def read_file_identity(path: Path, album_artist: str = "") -> dict:
         filename_title,
         flags=re.IGNORECASE,
     ).strip()
-    # Some libraries use "Title by Artist (source/genre notes)" filenames.
-    # Remove that trailing credit only when it plausibly names this album artist.
+    filename_title = re.sub(
+        r"\s*[\[\(]\s*chapter\s+\d+\s*[\]\)]\s*$",
+        "",
+        filename_title,
+        flags=re.IGNORECASE,
+    ).strip()
+
+    # Remove a trailing artist credit when the filename is "Title - Artist(s)".
+    # This is deliberately conditional on the album artist being present.
+    if " - " in filename_title and album_artist:
+        title_part, credit_part = filename_title.rsplit(" - ", 1)
+        if clean_title(album_artist) in clean_title(credit_part):
+            filename_title = title_part.strip()
+
+    # Remove explicit guest-feature annotations from the filename candidate;
+    # MusicBrainz supplies the canonical track-level artist credit separately.
+    filename_title = re.sub(
+        r"\s*[\(\[]\s*(?:feat(?:uring)?\.?|ft\.?)\s+[^)\]]+[\)\]]\s*$",
+        "",
+        filename_title,
+        flags=re.IGNORECASE,
+    ).strip()
+
+    # Some libraries use "Title by Artist" filenames. Remove that trailing
+    # credit only when it plausibly names this album artist.
     credit = re.search(r"\s+by\s+(.+)$", filename_title, flags=re.IGNORECASE)
     if credit:
-        credited = re.sub(r"\s*\([^)]*\)\s*$", "", credit.group(1)).strip()
-        if (album_artist and album_artist.casefold() in credited.casefold()) or (
-            album_artist and difflib.SequenceMatcher(None, clean_title(album_artist), clean_title(credited)).ratio() >= 0.78
-        ):
+        credited = credit.group(1).strip()
+        if album_artist and clean_title(album_artist) in clean_title(credited):
             filename_title = filename_title[:credit.start()].strip()
     title = frame("TIT2") or filename_title
     return {
