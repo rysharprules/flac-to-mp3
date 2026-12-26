@@ -129,39 +129,60 @@ def clean_title(value: str) -> str:
 
 
 def clean_upload_suffixes(value: str) -> str:
-    """Remove YouTube channel labels and upload annotations from a filename title."""
-    # YouTube downloads commonly append the channel after a separator. The
-    # separator may be a pipe, full-width pipe, or a replacement '?' caused
-    # by terminal/encoding mismatch (e.g. "... (Official Music Video) ? BVTV Music").
-    value = re.sub(
-        r"\s*(?:[|｜¦]\s*|\s+\?\s+|\s+-\s+)BVTV\s+Music\s*$",
-        "",
-        value,
-        flags=re.IGNORECASE,
-    ).strip()
+    """Remove repeated YouTube channel, upload, and feature annotations."""
+    # Filenames may stack annotations in different orders, e.g.
+    # "Full Bag (ft. Guest) [Official Video]". Strip from the end repeatedly
+    # so both the upload label and the feature credit are removed.
+    for _ in range(5):
+        original = value
+        value = re.sub(
+            r"\s*(?:[|｜¦]\s*|\s+\?\s+|\s+-\s+)BVTV\s+Music\s*$",
+            "",
+            value,
+            flags=re.IGNORECASE,
+        ).strip()
+        value = re.sub(
+            r"\s*[\(\[]\s*(?:official\s+)?"
+            r"(?:music\s+video|video|lyric\s+video|audio(?:\s+only)?|visuali[sz]er)"
+            r"\s*[\)\]]\s*$",
+            "",
+            value,
+            flags=re.IGNORECASE,
+        ).strip()
+        value = re.sub(
+            r"\s*[\[\(]\s*chapter\s+\d+\s*[\]\)]\s*$",
+            "",
+            value,
+            flags=re.IGNORECASE,
+        ).strip()
+        value = re.sub(
+            r"\s*[\(\[]\s*(?:feat(?:uring)?\.?|ft\.?)\s+[^)\]]*[\)\]]\s*$",
+            "",
+            value,
+            flags=re.IGNORECASE,
+        ).strip()
+        value = re.sub(
+            r"\s+(?:feat(?:uring)?\.?|ft\.?)\s+.+$",
+            "",
+            value,
+            flags=re.IGNORECASE,
+        ).strip()
+        if value == original:
+            break
 
-    # Strip common upload/source labels after removing the channel suffix.
-    value = re.sub(
-        r"\s*[\(\[]\s*(?:official\s+)?"
-        r"(?:music\s+video|video|lyric\s+video|audio(?:\s+only)?|visuali[sz]er)"
-        r"\s*[\)\]]\s*$",
-        "",
-        value,
-        flags=re.IGNORECASE,
-    ).strip()
-    value = re.sub(
-        r"\s*[\[\(]\s*chapter\s+\d+\s*[\]\)]\s*$",
-        "",
-        value,
-        flags=re.IGNORECASE,
-    ).strip()
-
-    # Video titles often quote the actual song title: 'Buzzsaw' (Official Music Video).
     quoted = re.match(r"""^\s*(?:"(.*)"|'(.*)'|“(.*)”|‘(.*)’)\s*$""", value)
     if quoted:
         value = next(group for group in quoted.groups() if group is not None).strip()
     return value
 
+
+def looks_like_multi_track_title(value: str) -> bool:
+    """Flag filenames explicitly describing multiple numbered parts/tracks."""
+    return bool(re.search(
+        r"\b(?:pts?|parts?)\.?\s*\d+\s*(?:&|and|to|[-–])\s*(?:parts?\s*)?\d+\b",
+        value,
+        flags=re.IGNORECASE,
+    ))
 
 def read_file_identity(path: Path, album_artist: str = "") -> dict:
     audio = MP3(path, ID3=ID3)
@@ -184,6 +205,7 @@ def read_file_identity(path: Path, album_artist: str = "") -> dict:
             filename_title = remainder.strip()
 
     filename_title = clean_upload_suffixes(filename_title)
+    multi_track_hint = looks_like_multi_track_title(filename_title)
 
     # Remove a trailing artist credit when the filename is "Title - Artist(s)".
     # This is deliberately conditional on the album artist being present.
@@ -192,14 +214,8 @@ def read_file_identity(path: Path, album_artist: str = "") -> dict:
         if clean_title(album_artist) in clean_title(credit_part):
             filename_title = title_part.strip()
 
-    # Remove explicit guest-feature annotations from the filename candidate;
-    # MusicBrainz supplies the canonical track-level artist credit separately.
-    filename_title = re.sub(
-        r"\s*[\(\[]\s*(?:feat(?:uring)?\.?|ft\.?)\s+[^)\]]+[\)\]]\s*$",
-        "",
-        filename_title,
-        flags=re.IGNORECASE,
-    ).strip()
+    # Feature annotations are removed by clean_upload_suffixes so they
+    # are handled consistently whether bracketed or plain text.
 
     # Some libraries use "Title by Artist" filenames. Remove that trailing
     # credit only when it plausibly names this album artist.
@@ -213,6 +229,7 @@ def read_file_identity(path: Path, album_artist: str = "") -> dict:
         "path": path,
         "tags": tags,
         "title": title,
+        "multi_track_hint": multi_track_hint,
         "track": re.match(r"\s*(\d+)", frame("TRCK")).group(1) if re.match(r"\s*(\d+)", frame("TRCK")) else "",
         "artist": frame("TPE1"),
         "album": frame("TALB"),
@@ -267,6 +284,11 @@ def match_tracks(files: list[dict], tracks: list[dict]) -> tuple[list[tuple[dict
     unmatched = []
     used = set()
     for file_info in files:
+        # A filename such as "Locomotive Pts. 1 & 2" may refer to multiple
+        # separate album tracks. Never force it onto one fuzzy match.
+        if file_info.get("multi_track_hint") or looks_like_multi_track_title(file_info["title"]):
+            unmatched.append(file_info)
+            continue
         file_title = clean_title(file_info["title"])
         file_number = file_info["track"]
         ranked = []
@@ -402,7 +424,10 @@ def lookup_album(folder: Path, mp3_paths: list[Path]) -> tuple[bool, str | None]
         else:
             unmatched.append(info)
     for info in unmatched:
-        print(f"  UNMATCHED: {info['path'].name} (candidate title: {info['title']})")
+        reason = "possible multiple-track title; manual review required" if (
+            info.get("multi_track_hint") or looks_like_multi_track_title(info["title"])
+        ) else f"candidate title: {info['title']}"
+        print(f"  UNMATCHED: {info['path'].name} ({reason})")
     if len(matches) + len(accepted_suggestions) < len(mp3_paths):
         print("Unmatched files will not receive MusicBrainz metadata; normalisation can still process them.")
     if matches or accepted_suggestions:
